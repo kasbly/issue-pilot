@@ -23,7 +23,7 @@ CODEX_NAME="Codex"
 IFS=';' read -ra ACCTS <<<"${STATUS_ACCOUNTS:-}"
 for a in "${ACCTS[@]}"; do
   IFS='|' read -r name kind path <<<"$a"
-  used="" resets=0 stale=0 h5="" relogin_by=0 logged_out=false
+  used="" resets=0 stale=0 h5="" relogin_by=0 logged_out=false credit=null
   if [ "$kind" = "grok" ]; then
     # Grok Build has no public usage API; usage-grok.sh scrapes the TUI's /usage
     # panel (weekly limit % + reset). Fall back to a plain connected marker.
@@ -54,6 +54,8 @@ for a in "${ACCTS[@]}"; do
       resets=$(( $(date +%s) + u_secs ))
       h5=${u_h5:-}
     fi
+    cf="$STATE_DIR/credit-$(basename "$(dirname "$path")" | sed 's/^\.//').json"
+    [ -s "$cf" ] && credit=$(jq -c . "$cf" 2>/dev/null || echo null)
   else
     CODEX_NAME=$name # fallback attribution for codex procs without LANE_NAME
     # newest codex session file WITH a rate_limits snapshot — a busy lane creates
@@ -82,12 +84,12 @@ for a in "${ACCTS[@]}"; do
   fi
   acc_rows+=("$(jq -n --arg name "$name" --arg kind "$kind" --arg used "${used:-}" \
     --argjson resets "${resets:-0}" --argjson stale "${stale:-0}" --arg h5 "${h5:-}" \
-    --argjson relogin "${relogin_by:-0}" --argjson logged_out "${logged_out:-false}" \
+    --argjson relogin "${relogin_by:-0}" --argjson logged_out "${logged_out:-false}" --argjson credit "${credit:-null}" \
     '{name:$name, kind:$kind, relogin_by:(if $relogin==0 then null else $relogin end), logged_out:$logged_out,
       used_pct:(if $used=="" then null else ($used|tonumber) end),
       resets_at:(if $resets==0 then null else $resets end),
       five_hour_pct:(if $h5=="" then null else ($h5|tonumber) end),
-      stale_secs:$stale}')")
+      stale_secs:$stale, credit:$credit}')")
 done
 
 proc_rows=()
@@ -295,15 +297,16 @@ for d in $all_dims; do
   d_filed=$(awk -v d="$d" '$1 == d && NF >= 3 { print $3 }' "$STATE_DIR/scanner-runs" 2>/dev/null || true)
   d_focus=$(awk -v d="$d" '$1 == d && NF >= 4 { out=""; for (i=4; i<=NF; i++) out = out (i>4?" ":"") $i; print out }' "$STATE_DIR/scanner-runs" 2>/dev/null || true)
   iv_var="SCANNER_INTERVAL_$dim_key"; d_interval="${!iv_var:-}"
+  av_var="SCANNER_ACCOUNT_$dim_key"; d_account="${!av_var:-}"
   scan_rows+=("$(jq -n --arg name "$d" --argjson enabled "$enabled" --arg desc "$desc" --arg src "$src" \
     --arg model "$d_model" --arg effort "$d_effort" --argjson last "${d_last:-0}" \
-    --arg filed "${d_filed:-}" --arg interval "$d_interval" --arg focus "${d_focus:-}" \
+    --arg filed "${d_filed:-}" --arg interval "$d_interval" --arg focus "${d_focus:-}" --arg account "$d_account" \
     --argjson next "$([ "$d" = "$peek_next" ] && echo true || echo false)" \
     '{name:$name, enabled:$enabled, desc:$desc, source:(if $src=="" then "rotation-only" else $src end),
       model:(if $model=="" then null else $model end), effort:(if $effort=="" then null else $effort end),
       last_run:(if $last==0 then null else $last end),
       last_filed:(if $filed=="" then null else ($filed | tonumber) end),
-      interval:(if $interval=="" then null else $interval end),
+      interval:(if $interval=="" then null else $interval end), account:(if $account=="" then null else $account end),
       last_focus:(if $focus=="" then null else $focus end), queued_next:$next}')")
 done
 
@@ -347,6 +350,13 @@ resources=$(jq -n --argjson budget "${rb_budget:-0}" --arg load "${rb_load:-0}" 
 
 sys_paused=false; paused && sys_paused=true
 
+# Claude account keys (CLAUDE_ACCOUNTS "name:dir ..."), for the per-scanner account chip
+claude_accounts=$(for e in ${CLAUDE_ACCOUNTS:-}; do echo "${e%%:*}"; done | jq -R . | jq -sc .)
+
+# alias → model id, written daily by claim-janitor next to the CLI updates
+claude_aliases='{}'
+[ -s "$STATE_DIR/claude-model-aliases.json" ] && claude_aliases=$(jq -c . "$STATE_DIR/claude-model-aliases.json" 2>/dev/null || echo '{}')
+
 # token spend (state/costs.jsonl, written by cost-log.sh after every run)
 spend=$(python3 - "$STATE_DIR/costs.jsonl" <<'PYEOF' 2>/dev/null || echo '{"today_tok":0,"by_kind":{},"by_engine":{},"days":[],"runs":[]}'
 import json, sys, time
@@ -389,18 +399,14 @@ for f in "$STATE_DIR"/cli-version-*; do
     '. + [{name:$n, version:$v, checked_at:$t}]' <<<"$clis")
 done
 
-# the Codex CLI caches the model catalog its account is offered; surface the
-# listed slugs (newest first) so the panel's chips never go stale behind a release
+# the Codex catalog the installed CLI is offered (claim-janitor snapshots it daily);
+# surface the listed slugs, newest first, so the panel's chips never go stale
 codex_models='[]'
-for entry in ${CODEX_ACCOUNTS:-}; do
-  mc="${entry#*:}/models_cache.json"
-  [ -f "$mc" ] || continue
-  codex_models=$(jq -c --argjson cur "$codex_models" \
-    '$cur + ([.models[]? | select(.visibility == "list")
-                 # ponytail: the catalog has no "current" flag; its own prose marks the superseded ones
-                 | select((.description // "") | test("Older|Legacy|Previous") | not)]
-              | sort_by(.priority) | map(.slug)) | unique' "$mc" 2>/dev/null || echo "$codex_models")
-done
+[ -s "$STATE_DIR/codex-models.json" ] && codex_models=$(jq -c \
+  '[.models[]? | select(.visibility == "list")
+     # ponytail: the catalog has no "current" flag; its own prose marks the superseded ones
+     | select((.description // "") | test("Older|Legacy|Previous") | not)]
+   | sort_by(.priority) | map(.slug)' "$STATE_DIR/codex-models.json" 2>/dev/null || echo '[]')
 
 join_json "${acc_rows[@]}" | jq \
   --argjson gen "$now" --arg dispatch "$dispatch" --argjson paused "$sys_paused" \
@@ -409,10 +415,10 @@ join_json "${acc_rows[@]}" | jq \
   --argjson lanes "$(join_json "${lane_rows[@]}")" \
   --argjson claimed "$claimed" \
   --argjson refill "$refill" --argjson throughput "$throughput" --argjson promotion "$promotion" \
-  --argjson announce "$announce" --argjson claude_roles "$claude_roles" --argjson spend "$spend" --argjson clis "$clis" --argjson codex_models "$codex_models" \
+  --argjson announce "$announce" --argjson claude_roles "$claude_roles" --argjson spend "$spend" --argjson clis "$clis" --argjson codex_models "$codex_models" --argjson claude_aliases "$claude_aliases" --argjson claude_accounts "$claude_accounts" \
   --argjson scanners "$(join_json "${scan_rows[@]}")" --argjson campaign "$campaign" \
   --argjson prs "$(jq '[.[:8][] | {number,title,url,createdAt}]' <<<"$all_prs")" \
   '{generated_at:$gen, dispatch:$dispatch, paused:$paused, accounts:., lanes:$lanes, workers:$workers,
     resources:$resources, refill:$refill, throughput:$throughput, promotion:$promotion,
-    announce:$announce, claude_roles:$claude_roles, spend:$spend, clis:$clis, codex_models:$codex_models, scanners:$scanners, campaign:$campaign, claimed:$claimed, recent_prs:$prs}' \
+    announce:$announce, claude_roles:$claude_roles, spend:$spend, clis:$clis, codex_models:$codex_models, claude_aliases:$claude_aliases, claude_accounts:$claude_accounts, scanners:$scanners, campaign:$campaign, claimed:$claimed, recent_prs:$prs}' \
   >web/status.json.tmp && mv web/status.json.tmp web/status.json

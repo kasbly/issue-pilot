@@ -31,11 +31,22 @@ pick_claude_account() {
   local name dir
   if read -r name dir < <(bash "$PKG_DIR/bin/pick-account.sh" 2>/dev/null) && [ -n "${dir:-}" ]; then
     export CLAUDE_CONFIG_DIR="$dir"
-    log "billing this session to Claude account '$name' (most headroom)"
+    log "billing this session to Claude account '$name' (${ONLY_ACCOUNT:+pinned}${ONLY_ACCOUNT:-most headroom})"
     return 0
   fi
   log "no Claude account is behind its pace line — deferring this session"
   return 1
+}
+
+# credit_left CREDENTIALS_FILE: prints the dollars of included credit still backing
+# that Claude account (bucket written by usage-claude.sh); fails when none is live.
+# A live credit covers the account past its plan windows, so the pace line, the
+# hard stop and the 5h throttle do not apply to it — burn it before it expires.
+credit_left() {
+  local f="$STATE_DIR/credit-$(basename "$(dirname "$1")" | sed 's/^\.//').json"
+  [ -s "$f" ] || return 1
+  jq -e -r --argjson now "$(date +%s)" \
+    'select(.remaining > 0 and ((.expires_at // ($now + 1)) > $now)) | .remaining' "$f" 2>/dev/null
 }
 
 # open issues that are ready and unclaimed, one number per line, ISSUE_ORDER first

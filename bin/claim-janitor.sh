@@ -184,6 +184,24 @@ if [ -n "${CLIS:-}" ] && { [ ! -f "$cli_stamp" ] || [ $(( $(date +%s) - $(stat -
       [ -n "${NOTIFY_CMD:-}" ] && { MSG="issue-pilot: updated $c ${before:-?} → $after" bash -c "$NOTIFY_CMD" || true; }
     fi
   done
+  # Claude's bare aliases (sonnet / haiku / opus / fable) float with the CLI
+  # release; record the id each resolves to today so the panel can show it next
+  # to the alias. ponytail: one single-turn `claude -p` per alias (cents), daily.
+  if command -v claude >/dev/null; then
+    aliases='{}'
+    for a in ${CLAUDE_ALIASES:-sonnet haiku opus fable}; do
+      id=$(cd /tmp && timeout 120 claude -p "reply ok" --model "$a" --max-turns 1 --output-format json 2>/dev/null | jq -r '.modelUsage | keys[0] // empty' 2>/dev/null || true)
+      [ -n "$id" ] && aliases=$(jq -c --arg a "$a" --arg id "$id" '. + {($a):$id}' <<<"$aliases")
+    done
+    [ "$aliases" != '{}' ] && echo "$aliases" >"$STATE_DIR/claude-model-aliases.json"
+  fi
+  # The Codex catalog the installed CLI is offered. Not ~/.codex/models_cache.json:
+  # any older codex on the box (promptfoo bundles one) rewrites that shared cache
+  # with the smaller catalog its own client version gets.
+  if command -v codex >/dev/null; then
+    cat=$(cd /tmp && timeout 120 codex debug models </dev/null 2>/dev/null || true)
+    jq -e '.models | length > 0' <<<"$cat" >/dev/null 2>&1 && echo "$cat" >"$STATE_DIR/codex-models.json"
+  fi
 fi
 
 exit 0

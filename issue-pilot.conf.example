@@ -29,6 +29,10 @@ LANE_DONE_IDLE_SECS=900              # grok lanes: batch whose session ended its
 # background work its model started (CI watchers, subagents) before exiting, with no useful cap.
 LOGIN_WARN_DAYS=3                    # janitor warns (NOTIFY_CMD) this many days before a Claude login expires
 CLI_UPDATE_HOURS=24                  # janitor re-installs the agent CLIs this often (idempotent "install latest"; version bumps are logged + NOTIFY_CMD)
+# An account with live *included credit* (a dollar bucket on the usage endpoint) is
+# always eligible and preferred, runs its lane at MAX_CONCURRENCY and skips the hard
+# stop and 5h throttle until the credit is spent or expires — the panel shows it.
+#CLAUDE_ALIASES="sonnet haiku opus fable"  # bare Claude aliases the janitor resolves daily (one tiny call each) so the panel shows the real model id next to them
 #CLIS="claude codex grok"            # CLIs to keep current — each needs CLI_UPDATE_<name>; set CLI_VERSION_<name> when `<name> --version` isn't it
 #CLI_UPDATE_claude='sudo npm i -g @anthropic-ai/claude-code@latest'
 #CLI_UPDATE_codex='sudo npm i -g @openai/codex@latest'
@@ -57,6 +61,7 @@ SCANNER_CMD="echo 'no scanner configured' >&2; exit 1"
 #SCANNER_EFFORT_DEFAULT="high"
 #SCANNER_MODEL_security="fable"      # costliest failures — strongest model
 #SCANNER_MODEL_deps="sonnet"         # mostly mechanical — cheap model is enough
+#SCANNER_ACCOUNT_security="kasbly"   # pin a dim to one CLAUDE_ACCOUNTS key (default: most headroom; pace rules still apply)
 # Optional strict rotation: each refill runs the NEXT dimension in this list and
 # exports it as $SCANNER_DIMENSION (use envsubst in SCANNER_CMD's prompt template):
 #SCANNER_ROTATION="bugs security performance i18n product-gaps"

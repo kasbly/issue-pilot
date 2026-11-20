@@ -1,3 +1,4 @@
 issue-pilot.conf
 state/
 web/status.json
+__pycache__/

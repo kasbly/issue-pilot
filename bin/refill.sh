@@ -101,7 +101,9 @@ if [ -n "${SCANNER_ROTATION:-}" ]; then
   dim_key=$(tr '-' '_' <<<"$next")
   v="SCANNER_MODEL_$dim_key";  export SCANNER_RUN_MODEL="${!v:-${SCANNER_MODEL_DEFAULT:-sonnet}}"
   v="SCANNER_EFFORT_$dim_key"; export SCANNER_RUN_EFFORT="${!v:-${SCANNER_EFFORT_DEFAULT:-high}}"
-  log "scanner model for $next: $SCANNER_RUN_MODEL ($SCANNER_RUN_EFFORT)"
+  # SCANNER_ACCOUNT_<dim> pins the Claude account (empty = most headroom)
+  v="SCANNER_ACCOUNT_$dim_key"; export ONLY_ACCOUNT="${!v:-}"
+  log "scanner model for $next: $SCANNER_RUN_MODEL ($SCANNER_RUN_EFFORT)${ONLY_ACCOUNT:+ on account $ONLY_ACCOUNT}"
 fi
 
 # location focus ring: code-reading dims (SCANNER_FOCUS_DIMS) rotate through

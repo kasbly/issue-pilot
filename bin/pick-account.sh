@@ -14,8 +14,11 @@ max_drift="${ORCH_MAX_DRIFT:-0}"
 max_used="${ORCH_MAX_USED:-95}"
 
 best_name="" best_dir="" best_drift=""
+# ONLY_ACCOUNT=<name> pins the choice to one account (a scanner dimension's
+# SCANNER_ACCOUNT_<dim>); the pace rules still apply to it.
 for entry in ${CLAUDE_ACCOUNTS:-}; do
   name=${entry%%:*}; dir=${entry#*:}
+  [ -n "${ONLY_ACCOUNT:-}" ] && [ "$name" != "$ONLY_ACCOUNT" ] && continue
   pct=""; secs=""
   read -r pct secs _ < <(CLAUDE_CREDENTIALS="$dir/.credentials.json" bash "$PKG_DIR/bin/usage-claude.sh" 2>/dev/null) || true
   if [ -z "${secs:-}" ]; then
@@ -25,7 +28,10 @@ for entry in ${CLAUDE_ACCOUNTS:-}; do
   fi
   # drift > 0 = ahead of pace (already burned more than the line); prefer the lowest
   drift=$(awk -v p="$pct" -v s="$secs" 'BEGIN { printf "%.1f", p - 100 * (1 - s / 604800) }')
-  if ! awk -v d="$drift" -v md="$max_drift" -v p="$pct" -v mu="$max_used" \
+  if cr=$(credit_left "$dir/.credentials.json"); then
+    echo "account $name: \$$cr included credit left — preferred" >&2
+    drift=-1000
+  elif ! awk -v d="$drift" -v md="$max_drift" -v p="$pct" -v mu="$max_used" \
        'BEGIN { exit !(d < md && p < mu) }'; then
     echo "account $name: used=${pct}% drift=${drift}% — INELIGIBLE (at/ahead of pace or nearly spent)" >&2
     continue

@@ -35,6 +35,19 @@ resets=$(jq -r '.seven_day.resets_at // empty' <<<"$resp")
 secs=$(( $(date -d "$resets" +%s) - $(date +%s) ))
 [ "$secs" -gt 0 ] || secs=0
 
+# Included credit: a dollar bucket that covers the account once its plan windows
+# are spent. Its key is an opaque promo name, so match the shape, not the name.
+# Persisted so the pacer, the account picker and the panel can read it.
+cf="$STATE_DIR/credit-$(basename "$(dirname "$CREDS")" | sed 's/^\.//').json"
+credit=$(jq -c '[to_entries[] | .value | objects | select(has("limit_dollars") and .limit_dollars != null)] | first // empty
+  | {limit: .limit_dollars, used: (.used_dollars // 0), remaining: (.remaining_dollars // 0), expires: (.resets_at // null)}' <<<"$resp" 2>/dev/null || true)
+if [ -n "$credit" ]; then
+  exp=$(jq -r '.expires // empty' <<<"$credit"); exp_s=0; [ -n "$exp" ] && exp_s=$(date -d "$exp" +%s 2>/dev/null || echo 0)
+  jq -c --argjson e "$exp_s" 'del(.expires) + {expires_at: (if $e == 0 then null else $e end)}' <<<"$credit" >"$cf"
+else
+  rm -f "$cf"
+fi
+
 # optional trailing pair: the 5-hour session window (pace.sh throttles on it)
 h5pct=$(jq -r '.five_hour.utilization // empty' <<<"$resp")
 h5resets=$(jq -r '.five_hour.resets_at // empty' <<<"$resp")

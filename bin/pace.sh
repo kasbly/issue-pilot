@@ -65,6 +65,11 @@ for id in ${LANES:-}; do
         [ -n "${a_secs:-}" ] && eval "prio_$id=$(awk -v s="$a_secs" -v p="$a_pct" \
           'BEGIN { printf "%d", (100 * (1 - s / 604800) - p) * 10 }')"
       fi
+      if [ -n "$creds" ] && cr=$(credit_left "$creds"); then
+        target=$(lane_get "$id" MAX_CONCURRENCY "${MAX_CONCURRENCY:-6}")
+        eval "prio_$id=100000"
+        log "[$label] \$$cr included credit left — full speed, hard stop ignored"
+      fi
       log "[$label] always-on concurrency=$target"
       ;;
     window)
@@ -99,6 +104,9 @@ for id in ${LANES:-}; do
         fi
         eval "prio_$id=$(awk -v b="$behind" 'BEGIN { printf "%d", b * 10 }')"
         state=on-pace; [ "$target" -gt 0 ] && state=BEHIND
+        if cr=$(credit_left "$(lane_get "$id" CREDENTIALS)"); then
+          target=$hi; eval "prio_$id=100000"; state="CREDIT(\$$cr left)"
+        fi
         log "[$label] used=${pct}% pace=${expected}% behind=${behind}% resets_in=$((secs / 3600))h $state concurrency=$target"
       else
         target=$prev

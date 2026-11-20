@@ -252,9 +252,11 @@ async function api(payload, msg) {
 }
 
 /* ---------- data-derived vocab ---------- */
-const KNOWN_MODELS = ["grok-4.7","grok-4.7-build-fast","grok-4.6","grok-4.5","fable","claude-opus-5-5","sonnet","haiku","gpt-6.1-sol","gpt-6-astra","gpt-6-sol","gpt-6-luna"];
+const KNOWN_MODELS = ["grok-4.7","grok-4.7-build-fast","grok-4.6","grok-4.5","fable","claude-fable-5-2","claude-opus-5-5","sonnet","haiku","gpt-6.2-sol","gpt-6.2-astra","gpt-6.1-terra","gpt-6-luna"];
 const EFFORTS = ["low","medium","high","xhigh","max"];
 const modelFam = m => /^grok/.test(m) ? "Grok" : /^gpt/.test(m) ? "Codex" : "Claude";
+/* a bare Claude alias floats with the CLI release — show the id it resolves to today */
+const mlabel = m => (m && (S.claude_aliases||{})[m]) ? `${m} · ${S.claude_aliases[m]}` : m;
 const billFam  = m => /^grok/.test(m) ? "SuperGrok" : /^gpt/.test(m) ? "Codex" : "your Claude subscription";
 function allModels() {                      // fixed list ∪ whatever the data mentions
   const seen = new Set(KNOWN_MODELS);
@@ -282,9 +284,10 @@ const POPS = {
   // arg.engine (when the command is pinned to one CLI) narrows the options to
   // models/efforts that engine actually accepts
   model:  (cur, a) => ["Grok","Claude","Codex"].filter(f => !(a && a.engine) || ENGINE_FAM[a.engine] === f)
-            .map(f => ({ grp: f, items: allModels().filter(m => modelFam(m) === f).map(v => ({ v, label: v })) }))
+            .map(f => ({ grp: f, items: allModels().filter(m => modelFam(m) === f).map(v => ({ v, label: mlabel(v) })) }))
             .filter(g => g.items.length),
   effort: (cur, a) => flat((a && a.engine && ENGINE_EFFORTS[a.engine]) || EFFORTS),
+  account: () => flat(["auto", ...(S.claude_accounts || [])]),
   laneMode: () => flat(["always on","follow my pace","off"]),
   promoteAfter: cur => flat([...new Set([25,50,75,100,150, cur].filter(v => typeof v === "number"))].sort((a,b)=>a-b)),
   refillThresh: cur => flat([...new Set([10,20,30,40,50, cur].filter(v => typeof v === "number"))].sort((a,b)=>a-b)),
@@ -295,6 +298,7 @@ const POPS = {
 const APPLY = {
   scanModel:  (a,v) => api({ action:"scanner_model",  name:a.name, model:v },  `${a.name} model → ${v} — takes effect next run`),
   scanEffort: (a,v) => api({ action:"scanner_effort", name:a.name, effort:v }, `${a.name} effort → ${v} — takes effect next run`),
+  scanAccount: (a,v) => api({ action:"scanner_account", name:a.name, account:v }, `${a.name} account → ${v === "auto" ? "most headroom" : v} — takes effect next run`),
   setting:    (a,v) => api({ action:"setting", key:a.key, value:String(v) }, "Saved — takes effect next run"),
   laneModel:  (a,v) => api({ action:"lane_model",  id:a.id, model:v },  `${a.label} model → ${v} — from its next batch`),
   laneEffort: (a,v) => api({ action:"lane_effort", id:a.id, effort:v }, `${a.label} effort → ${v} — from its next batch`),
@@ -313,7 +317,7 @@ const APPLY = {
 function chip(val, pop, arg, gold) {
   const v = val == null ? "–" : String(val);
   return `<button class="chip${gold ? " gold" : ""}${val == null ? " na" : ""}" data-pop="${pop}"
-    data-cur="${escA(v)}" data-arg="${escA(JSON.stringify(arg))}">${esc(v)}</button>`;
+    data-cur="${escA(v)}" data-arg="${escA(JSON.stringify(arg))}">${esc(pop === "model" ? mlabel(v) : v)}</button>`;
 }
 function previewBox(text) {
   return `<div class="preview"><h4><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3"/><circle cx="8" cy="8" r="2.4"/></svg>Effect preview</h4><p>${text}</p></div>`;
@@ -368,7 +372,7 @@ function scannerPane() {
   const enabled = sc.filter(x => x.enabled);
   const next = sc.find(x => x.queued_next && x.enabled) || enabled[0];
   const preview = next
-    ? `Next <em>${esc(next.name)}</em> scan: ${esc(next.model ?? "–")}${next.effort ? ` (${esc(next.effort)})` : ""}, billed to ${billFam(next.model || "")}; runs when the queue drops under ${r.threshold ?? "–"} ready issues (now ${r.ready ?? "–"}).`
+    ? `Next <em>${esc(next.name)}</em> scan: ${esc(mlabel(next.model) ?? "–")}${next.effort ? ` (${esc(next.effort)})` : ""}, billed to ${billFam(next.model || "")}; runs when the queue drops under ${r.threshold ?? "–"} ready issues (now ${r.ready ?? "–"}).`
     : "No scanner enabled — the queue will not refill.";
   const rows = sc.map(x => `
     <div class="row${x.enabled ? "" : " off"}" title="${escA(x.desc || "")}">
@@ -384,6 +388,7 @@ function scannerPane() {
         ].filter(Boolean).join(" · ")}</div></div>
       ${chip(x.model, "model",  { k:"scanModel",  name:x.name })}
       ${chip(x.effort, "effort", { k:"scanEffort", name:x.name })}
+      ${modelFam(x.model || "") === "Claude" && (S.claude_accounts || []).length > 1 ? chip(x.account || "auto", "account", { k:"scanAccount", name:x.name }) : ""}
       <button class="ghost" data-act="viewPrompt" data-name="${escA(x.name)}" title="view prompt" aria-label="View ${escA(x.name)} prompt"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 1.5h5.5L13 5v9.5H4z"/><path d="M9.5 1.5V5H13"/><path d="M6 8h4M6 10.5h4"/></svg></button>
       <button class="btn small" data-act="runNext" data-name="${escA(x.name)}">Run next</button>
       <button class="btn small" data-act="runNow" data-name="${escA(x.name)}">Run now</button>
@@ -401,7 +406,7 @@ function scannerPane() {
         ? (r.ready < r.threshold ? `queue low — ${r.ready} ready of ${r.threshold} wanted, refill eligible`
                                  : `waiting for the queue to drop (${r.ready} ready of ${r.threshold} wanted)`)
         : "–"}${tokBadge(lastRunOf("scanner"))}</div>
-    <div class="status-line">${last}${r.next_run ? ` · next check in ${fmtDur(r.next_run - NOW)}` : ""}${r.scanner_model ? ` · default ${esc(r.scanner_model)}${r.scanner_effort ? ` (${esc(r.scanner_effort)})` : ""}` : ""}</div>
+    <div class="status-line">${last}${r.next_run ? ` · next check in ${fmtDur(r.next_run - NOW)}` : ""}${r.scanner_model ? ` · default ${esc(mlabel(r.scanner_model))}${r.scanner_effort ? ` (${esc(r.scanner_effort)})` : ""}` : ""}</div>
     ${previewBox(preview)}
     <div class="section"><h3>Dimensions</h3><div class="rows">${rows || `<div class="row"><span class="sub">no scanners resolved</span></div>`}</div>
       <p class="sub" style="margin-top:10px;color:var(--dim)">a scanner = one .md file — your own in &lt;working-dir&gt;/scanners/ override built-ins; enabled ones rotate strictly, one per refill</p></div>
@@ -584,7 +589,7 @@ function spendPane() {
     <div class="row" style="padding:8px 14px">
       <span class="mono" style="font-size:12px;color:var(--dim);flex:none;width:64px">${esc(t)}</span>
       <span class="grow" style="font-size:13px">${esc(RUN_LABEL[r.kind] || r.kind || "run")}${r.detail ? " — " + esc(r.detail) : ""}</span>
-      <span class="mono" style="font-size:11.5px;color:var(--dim);flex:none">${esc(r.model || r.engine || "–")}</span>
+      <span class="mono" style="font-size:11.5px;color:var(--dim);flex:none">${esc(mlabel(r.model) || r.engine || "–")}</span>
       <span class="mono" style="font-size:12px;color:var(--dim);flex:none;width:48px;text-align:right">${fmtDur(r.secs)}</span>
       <span class="mono" style="font-size:12.5px;flex:none;width:52px;text-align:right" title="${escA(io)}">${fmt(r.tok)}</span>
     </div>`;
@@ -603,7 +608,9 @@ function spendPane() {
 function accountsPane() {
   // same order as the pace allocator: most pace headroom (furthest behind its
   // line) first; accounts without a readable line sort last
-  const headroom = a => (a.used_pct == null || !a.resets_at) ? -Infinity
+  // included credit covers an account past its plan windows: live ⇒ full speed, first in line
+  const creditLive = a => !!(a.credit && a.credit.remaining > 0 && (!a.credit.expires_at || a.credit.expires_at > NOW));
+  const headroom = a => creditLive(a) ? Infinity : (a.used_pct == null || !a.resets_at) ? -Infinity
     : Math.max(0, Math.min(100, 100 * (1 - (a.resets_at - NOW)/WEEK))) - a.used_pct;
   // always-on lanes' accounts first (burn-first by definition), then by headroom
   const alwaysAcct = new Set((S.lanes || []).filter(l => l.mode === "always").map(l => l.label));
@@ -612,11 +619,12 @@ function accountsPane() {
     const secs = a.resets_at ? a.resets_at - NOW : null;
     const expected = secs != null ? Math.max(0, Math.min(100, 100 * (1 - secs/WEEK))) : null;
     const drift = (a.used_pct != null && expected != null) ? expected - a.used_pct : null;
-    const cls = a.logged_out ? "bad" : drift == null ? "dim" : drift > 10 ? "warn" : drift < -10 ? "bad" : "ok";
+    const cls = a.logged_out ? "bad" : creditLive(a) ? "ok" : drift == null ? "dim" : drift > 10 ? "warn" : drift < -10 ? "bad" : "ok";
     const reloginLeft = a.relogin_by ? a.relogin_by - NOW : null;
     const reloginTxt = reloginLeft != null && !a.logged_out
       ? ` · <span class="${reloginLeft < 5*86400 ? "warn" : "dim"}">re-login by ${new Date(a.relogin_by*1000).toLocaleDateString([], {month:"short", day:"numeric"})}</span>` : "";
     const driftTxt = a.logged_out ? "logged out — re-login needed"
+      : creditLive(a) ? "full speed on credit"
       : a.no_usage_api ? (a.connected ? "connected — no usage API" : "not logged in")
       : drift == null ? "no data"
       : Math.abs(drift) < 1 ? "on pace"
@@ -624,13 +632,16 @@ function accountsPane() {
     const h5 = a.five_hour_pct != null
       ? `<div class="sub" style="margin-top:4px${a.five_hour_pct >= 85 ? ";color:var(--warn)" : ""}">5h window: <span class="bar sm"><i class="${a.five_hour_pct >= 85 ? "warn" : ""}" style="width:${a.five_hour_pct}%"></i></span>${a.five_hour_pct.toFixed(0)}%${a.five_hour_pct >= 85 ? " — near cap" : ""}</div>` : "";
     const stale = a.kind === "codex" && a.stale_secs > 3600 ? ` · snapshot ${fmtDur(a.stale_secs)} old` : "";
+    const c = a.credit, creditTxt = !c ? "" : creditLive(a)
+      ? `<div class="sub" style="margin-top:4px;color:var(--accent)">Included credit: $${c.remaining.toFixed(2)} of $${c.limit.toFixed(2)} left${c.expires_at ? ` · expires ${new Date(c.expires_at*1000).toLocaleString([], {month:"short", day:"numeric", hour:"numeric", minute:"2-digit", hour12:true})}` : ""} — pace line ignored until then</div>`
+      : `<div class="sub" style="margin-top:4px">Included credit: ${c.remaining > 0 ? "expired" : "spent"} ($${c.limit.toFixed(2)})</div>`;
     return `
     <div class="row" style="align-items:flex-start;padding:14px 16px">
       <div class="grow"><span class="lbl">${esc(a.name)}</span> <span class="tag">${esc(a.kind)}</span>
         ${a.no_usage_api ? `<div class="sub" style="margin-top:6px">${a.connected ? "connected — no usage API" : "not logged in"}</div>`
           : `<div class="bar"><i class="${drift != null && drift < -10 ? "warn" : ""}" style="width:${a.used_pct ?? 0}%"></i>
              ${expected != null ? `<span class="pace" style="left:${expected}%" title="ideal pace ${expected.toFixed(0)}%"></span>` : ""}</div>`}
-        <div class="sub" style="margin-top:6px">${a.logged_out ? "lanes idle until re-login" : `resets in ${fmtDur(secs)}`}${esc(stale)}${reloginTxt}</div></div>
+        <div class="sub" style="margin-top:6px">${a.logged_out ? "lanes idle until re-login" : `resets in ${fmtDur(secs)}`}${esc(stale)}${reloginTxt}</div>${creditTxt}</div>
       <div style="text-align:right;flex:none">
         <div class="lbl">${a.used_pct != null ? a.used_pct.toFixed(1) + "%" : a.logged_out ? "✗" : a.no_usage_api ? (a.connected ? "✓" : "✗") : "–"}</div>
         <div class="sub" style="color:var(--${cls === "ok" ? "accent" : cls === "dim" ? "dim" : cls})">${driftTxt}</div>

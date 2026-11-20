@@ -15,6 +15,7 @@ Actions (POST /api/action, JSON body {"action": ..., ...}):
   lane_effort      {id, effort}    lane effort (LANE_<id>_EFFORT; CMD uses $LANE_EFFORT)
   scanner_model    {name, model}   per-dim scanner model (SCANNER_MODEL_<dim>)
   scanner_effort   {name, effort}  per-dim scanner effort
+  scanner_account  {name, account} per-dim Claude account (SCANNER_ACCOUNT_<dim>; "auto" clears)
   setting          {key, value}    guarded conf edit (thresholds, batch, fallback)
   campaign_set     {goal}   start a new campaign
   campaign_pause / campaign_resume / campaign_done
@@ -274,6 +275,19 @@ class Handler(SimpleHTTPRequestHandler):
                     if effort not in EFFORTS:
                         return self._reply(400, {"error": "bad effort"})
                     conf_set("SCANNER_EFFORT_%s" % dim_key, effort, quote=True)
+                refresh_status()
+                return self._reply(200, {"ok": True})
+            if action == "scanner_account":
+                name, account = req.get("name", ""), req.get("account", "auto")
+                if not NAME_RE.match(name):
+                    return self._reply(400, {"error": "bad scanner name"})
+                conf = open(CONF).read()
+                m = re.search(r'^CLAUDE_ACCOUNTS="?([^"\n]*)"?$', conf, flags=re.M)
+                known = [e.split(":", 1)[0] for e in (m.group(1).split() if m else [])]
+                if account != "auto" and account not in known:
+                    return self._reply(400, {"error": "unknown account"})
+                dim_key = re.sub(r"[^A-Za-z0-9]", "_", name)
+                conf_set("SCANNER_ACCOUNT_%s" % dim_key, "" if account == "auto" else account, quote=True)
                 refresh_status()
                 return self._reply(200, {"ok": True})
             if action == "setting":
