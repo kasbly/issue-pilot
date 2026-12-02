@@ -309,6 +309,12 @@ class Handler(SimpleHTTPRequestHandler):
                     conf_set(key, value, quote=True)
                 elif key == "SCANNER_FALLBACK_EFFORT" and value in EFFORTS:
                     conf_set(key, value, quote=True)
+                elif key == "SCANNER_FALLBACK2_MODEL" and MODEL_RE.match(value):
+                    conf_set(key, value, quote=True)
+                elif key == "SCANNER_FALLBACK2_EFFORT" and value in EFFORTS:
+                    conf_set(key, value, quote=True)
+                elif key == "SCANNER_FALLBACK_ENABLED" and value in ("true", "false"):
+                    conf_set(key, value)
                 else:
                     return self._reply(400, {"error": "unknown or invalid setting"})
                 refresh_status()

@@ -209,7 +209,7 @@ body.paused .headline,body.paused .now{opacity:.55}
 <script>
 "use strict";
 const WEEK = 604800, REPO = "https://github.com/kasbly/kasbly";
-let S = null, NOW = 0;
+let S = null, NOW = 0, FETCHED = 0;   // FETCHED: when this tab last got status.json
 const UI = { view:"scanner", confirmAct:null, procsOpen:false, noteOpen:false,
              newCampOpen:false, assessOpen:false, goalOpen:false, bannerGone:false,
              spendFilter:"All", promptName:null, promptTab:"tmpl", prompt:null };
@@ -269,8 +269,8 @@ function allModels() {                      // fixed list ∪ whatever the data 
 }
 /* ponytail: scanner_fallback is one string, sometimes "model/effort" (same shape as
    refill detail "via grok-4.6/high") — split only when the tail is a known effort */
-function fallbackPair() {
-  const f = (S.refill || {}).scanner_fallback;
+function fallbackPair(key = "scanner_fallback") {
+  const f = (S.refill || {})[key];
   if (!f) return [null, null];
   const i = f.lastIndexOf("/");
   if (i > 0 && EFFORTS.includes(f.slice(i+1))) return [f.slice(0, i), f.slice(i+1)];
@@ -410,8 +410,12 @@ function scannerPane() {
     ${previewBox(preview)}
     <div class="section"><h3>Dimensions</h3><div class="rows">${rows || `<div class="row"><span class="sub">no scanners resolved</span></div>`}</div>
       <p class="sub" style="margin-top:10px;color:var(--dim)">a scanner = one .md file — your own in &lt;working-dir&gt;/scanners/ override built-ins; enabled ones rotate strictly, one per refill</p></div>
-    <div class="section"><h3>Fallback</h3>
-      <p style="font-size:14.5px">When Claude rests: ${chip(fallbackPair()[0], "model", { k:"setting", key:"SCANNER_FALLBACK_MODEL", engine:(S.refill||{}).fallback_engine })} (${chip(fallbackPair()[1], "effort", { k:"setting", key:"SCANNER_FALLBACK_EFFORT", engine:(S.refill||{}).fallback_engine || famEngine(fallbackPair()[0]) })}).</p>
+    <div class="section"><h3 style="display:flex;align-items:center;gap:10px">Fallback
+        <button class="switch sm ok${(S.refill||{}).fallback_enabled !== false ? " on" : ""}" data-act="fallbackToggle" aria-label="Toggle scanner fallback"></button></h3>
+      ${(S.refill||{}).fallback_enabled === false
+        ? `<p style="font-size:14.5px">Off — when Claude rests, the scan waits for the next hourly check. No Codex or Grok scans run.</p>`
+        : `<p style="font-size:14.5px">When Claude rests: ${chip(fallbackPair()[0], "model", { k:"setting", key:"SCANNER_FALLBACK_MODEL", engine:(S.refill||{}).fallback_engine })} (${chip(fallbackPair()[1], "effort", { k:"setting", key:"SCANNER_FALLBACK_EFFORT", engine:(S.refill||{}).fallback_engine || famEngine(fallbackPair()[0]) })}).</p>
+           ${(S.refill||{}).scanner_fallback2 ? `<p style="font-size:14.5px;margin-top:6px">When Codex rests too: ${chip(fallbackPair("scanner_fallback2")[0], "model", { k:"setting", key:"SCANNER_FALLBACK2_MODEL", engine:famEngine(fallbackPair("scanner_fallback2")[0]) })} (${chip(fallbackPair("scanner_fallback2")[1], "effort", { k:"setting", key:"SCANNER_FALLBACK2_EFFORT", engine:famEngine(fallbackPair("scanner_fallback2")[0]) })})${(S.refill||{}).fallback2_dims ? `<span class="sub"> — only ${esc((S.refill||{}).fallback2_dims.split(" ").join(", "))}</span>` : ""}.</p>` : ""}`}
     </div>`;
 }
 
@@ -624,6 +628,7 @@ function accountsPane() {
     const reloginTxt = reloginLeft != null && !a.logged_out
       ? ` · <span class="${reloginLeft < 5*86400 ? "warn" : "dim"}">re-login by ${new Date(a.relogin_by*1000).toLocaleDateString([], {month:"short", day:"numeric"})}</span>` : "";
     const driftTxt = a.logged_out ? "logged out — re-login needed"
+      : a.usage_note ? "connected"
       : creditLive(a) ? "full speed on credit"
       : a.no_usage_api ? (a.connected ? "connected — no usage API" : "not logged in")
       : drift == null ? "no data"
@@ -638,10 +643,10 @@ function accountsPane() {
     return `
     <div class="row" style="align-items:flex-start;padding:14px 16px">
       <div class="grow"><span class="lbl">${esc(a.name)}</span> <span class="tag">${esc(a.kind)}</span>
-        ${a.no_usage_api ? `<div class="sub" style="margin-top:6px">${a.connected ? "connected — no usage API" : "not logged in"}</div>`
+        ${a.no_usage_api ? `<div class="sub" style="margin-top:6px">${a.logged_out ? "lanes idle until re-login" : a.usage_note ? esc(a.usage_note) + " — no weekly limit to pace against" : "connected — no usage API"}</div>`
           : `<div class="bar"><i class="${drift != null && drift < -10 ? "warn" : ""}" style="width:${a.used_pct ?? 0}%"></i>
              ${expected != null ? `<span class="pace" style="left:${expected}%" title="ideal pace ${expected.toFixed(0)}%"></span>` : ""}</div>`}
-        <div class="sub" style="margin-top:6px">${a.logged_out ? "lanes idle until re-login" : `resets in ${fmtDur(secs)}`}${esc(stale)}${reloginTxt}</div>${creditTxt}</div>
+        <div class="sub" style="margin-top:6px">${a.logged_out ? (a.no_usage_api ? "" : "lanes idle until re-login") : a.no_usage_api ? "" : `resets in ${fmtDur(secs)}`}${esc(stale)}${reloginTxt}</div>${creditTxt}</div>
       <div style="text-align:right;flex:none">
         <div class="lbl">${a.used_pct != null ? a.used_pct.toFixed(1) + "%" : a.logged_out ? "✗" : a.no_usage_api ? (a.connected ? "✓" : "✗") : "–"}</div>
         <div class="sub" style="color:var(--${cls === "ok" ? "accent" : cls === "dim" ? "dim" : cls})">${driftTxt}</div>
@@ -742,11 +747,18 @@ function render() {
   // refill-last every pass, even when it only skips — silence means it is stuck
   // status.json itself can go stale (its generator died); every other banner
   // would then lie, so this one comes first and the refill banner yields to it
-  const genAge = S.generated_at ? (NOW - S.generated_at) / 60 : 0;
+  // Two different ways the data can be old: this tab stopped reaching the server
+  // (laptop asleep, tab frozen, VPN down), or the server stopped writing the file.
+  // Judge the file's age at the moment it was fetched, so the first never reads as the second.
+  const at = d => new Date(d*1000).toLocaleString([], {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"});
+  const offline = FETCHED && NOW - FETCHED > 90;
+  const genAge = S.generated_at ? ((FETCHED || NOW) - S.generated_at) / 60 : 0;
   $("#genbanner") && ($("#genbanner").outerHTML = "");
-  if (genAge > 10) $("#banner").insertAdjacentHTML("beforebegin",
-    `<div class="banner" id="genbanner" style="border-color:var(--bad)">panel data is ${fmtDur(genAge*60)} old — the status generator is failing; everything below is a snapshot from ${new Date(S.generated_at*1000).toLocaleString([], {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"})} · check <code>systemctl status issue-pilot-status</code></div>`);
-  const lastTs = ((S.refill || {}).last || {}).ts, staleH = (lastTs && genAge <= 10) ? (NOW - lastTs) / 3600 : 0;
+  if (offline) $("#banner").insertAdjacentHTML("beforebegin",
+    `<div class="banner" id="genbanner" style="border-color:var(--warn)">can't reach the panel server since ${at(FETCHED)} — showing the last data it sent; check this computer's connection (Tailscale) · retrying every 20s</div>`);
+  else if (genAge > 10) $("#banner").insertAdjacentHTML("beforebegin",
+    `<div class="banner" id="genbanner" style="border-color:var(--bad)">panel data is ${fmtDur(genAge*60)} old — the status generator is failing; everything below is a snapshot from ${at(S.generated_at)} · check <code>systemctl status issue-pilot-status</code></div>`);
+  const lastTs = ((S.refill || {}).last || {}).ts, staleH = (lastTs && !offline && genAge <= 10) ? (NOW - lastTs) / 3600 : 0;
   $("#stalebanner") && ($("#stalebanner").outerHTML = "");
   if (staleH > 3 && !UI.staleBannerGone) $("#banner").insertAdjacentHTML("beforebegin",
     `<div class="banner" id="stalebanner" style="border-color:var(--warn)">hourly refill silent for ${staleH.toFixed(0)}h — no janitor, PR doctor or scanner pass has completed since ${new Date(lastTs*1000).toLocaleString([], {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"})}; a hung scan is probably holding the lock <button class="bx" onclick="UI.staleBannerGone=true;render()">×</button></div>`);
@@ -770,8 +782,8 @@ function render() {
 
 /* ---------- fetch loop ---------- */
 async function refresh() {
-  try { S = await (await fetch("status.json", { cache:"no-store" })).json(); }
-  catch { $("#pane").innerHTML = `<div class="crumb">status.json unavailable</div>`; return; }
+  try { S = await (await fetch("status.json", { cache:"no-store" })).json(); FETCHED = Math.floor(Date.now()/1000); }
+  catch { if (!S) { $("#pane").innerHTML = `<div class="crumb">status.json unavailable</div>`; return; } }   // keep the last snapshot; the banner says why
   // don't repaint under an open popover, open modal, or while typing a goal
   if ($("#pop").classList.contains("open") || UI.promptName != null || document.activeElement?.tagName === "TEXTAREA") return;
   render();
@@ -821,6 +833,9 @@ document.addEventListener("click", e => {
       S.paused ? "system started — lanes resume within a minute" : "system paused — scanning, pacing and batches stop");
   else if (a === "dismissBanner") { UI.bannerGone = true; render(); }
   else if (a === "spendFilter") { UI.spendFilter = el.dataset.f; render(); }
+  else if (a === "fallbackToggle") { const on = (S.refill || {}).fallback_enabled !== false;
+    api({ action:"setting", key:"SCANNER_FALLBACK_ENABLED", value: on ? "false" : "true" },
+        on ? "Fallback off — a Claude-rest hour now waits instead of scanning on Codex or Grok" : "Fallback on"); }
   else if (a === "scanToggle") { const x = (S.scanners||[]).find(s => s.name === name);
     api({ action:"scanner_toggle", name }, `${name} ${x && x.enabled ? "removed from" : "back in"} the rotation`); }
   else if (a === "viewPrompt") openPrompt(name);
@@ -860,6 +875,8 @@ document.addEventListener("keydown", e => {
 });
 
 refresh(); setInterval(refresh, 20000);
+// a tab coming back from sleep or the background fetches at once, not on the next tick
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refresh(); });
 </script>
 </body>
 </html>

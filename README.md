@@ -118,9 +118,8 @@ instead of act. Keep them that way when you adapt them.
 - **Usage reading** — `bin/usage-claude.sh` reads the exact numbers Claude Code's
   `/usage` screen shows (OAuth usage endpoint + the lane's `CREDENTIALS` file);
   `bin/usage-codex.sh` reads the rate-limit snapshot in the newest Codex session
-  (follows `CODEX_HOME` for multi-account); `bin/usage-grok.sh` drives a throwaway
-  Grok Build TUI in tmux and scrapes its `/usage` panel (no API exists), cached 10
-  min. Anything else: `LANE_<id>_USAGE_CMD` printing `<pct_used> <secs_until_reset>`.
+  (follows `CODEX_HOME` for multi-account); `bin/usage-grok.sh` reads
+  `grok usage` (Grok 2.x: weekly limit % and next reset). Anything else: `LANE_<id>_USAGE_CMD` printing `<pct_used> <secs_until_reset>`.
 - **`PROMOTE_CMD`**, **`CAMPAIGN_CMD`**, **`ANNOUNCE_CMD`** — the release, goal, and
   release-note sessions ([examples/](examples/)).
 

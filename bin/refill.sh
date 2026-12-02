@@ -160,7 +160,10 @@ elif [ -f "$STATE_DIR/claude-role-scanner.disabled" ] || ! pick_claude_account; 
   # a Claude-rest hour shouldn't idle while an evidence-gated dim is due. The
   # deferred dim keeps its turn: the pointer advances to whichever dim runs.
   fbdim=""
-  if [ -n "${SCANNER_FALLBACK_CMD:-}" ] && [ -n "${SCANNER_DIMENSION:-}" ]; then
+  # SCANNER_FALLBACK_ENABLED=false (panel switch): no fallback at all — a Claude-rest
+  # hour defers the scan to the next hourly check
+  fb_on=true; [ "${SCANNER_FALLBACK_ENABLED:-true}" = false ] && fb_on=false
+  if $fb_on && [ -n "${SCANNER_FALLBACK_CMD:-}" ] && [ -n "${SCANNER_DIMENSION:-}" ]; then
     for d in $SCANNER_DIMENSION ${ring:-${SCANNER_ROTATION:-}}; do
       # "*" = every dimension may fall back
       case " ${SCANNER_FALLBACK_DIMS:-} " in " * "|*" $d "*) ;; *) continue ;; esac
@@ -170,7 +173,7 @@ elif [ -f "$STATE_DIR/claude-role-scanner.disabled" ] || ! pick_claude_account; 
   fi
   # third rung candidate (used below when the Codex rung has no account at pace)
   fb2=""
-  if [ -n "${SCANNER_FALLBACK2_MODEL:-}" ]; then
+  if $fb_on && [ -n "${SCANNER_FALLBACK2_MODEL:-}" ]; then
     for d in $SCANNER_DIMENSION ${ring:-${SCANNER_ROTATION:-}}; do
       case " ${SCANNER_FALLBACK2_DIMS:-*} " in (" * "|*" $d "*) ;; (*) continue ;; esac
       { [ -n "${was_override:-}" ] && [ "$d" = "$SCANNER_DIMENSION" ]; } || scanner_eligible "$d" || continue
@@ -233,7 +236,7 @@ rc=0; timeout -k 60 "${SCANNER_MAX_SECS:-5400}" bash -c "$RUN_CMD" || rc=$?
 # while every lane sat idle. If that fails too, say so (NOTIFY_CMD, once per 6h).
 if [ "$rc" -ne 0 ] && [ $(( $(date +%s) - scan_start )) -lt "${SCANNER_CRASH_SECS:-120}" ]; then
   why="scanner ${SCANNER_DIMENSION:-scan} crashed after $(( $(date +%s) - scan_start ))s on $run_via (exit $rc)"
-  if [ -n "${SCANNER_FALLBACK_CMD:-}" ] && [ "$RUN_CMD" != "$SCANNER_FALLBACK_CMD" ] \
+  if [ "${SCANNER_FALLBACK_ENABLED:-true}" != false ] && [ -n "${SCANNER_FALLBACK_CMD:-}" ] && [ "$RUN_CMD" != "$SCANNER_FALLBACK_CMD" ] \
      && read -r fb_name fb_home < <(bash "$PKG_DIR/bin/pick-codex-account.sh" 2>/dev/null) && [ -n "${fb_home:-}" ]; then
     log "$why — retrying on Codex account '$fb_name'"
     export CODEX_HOME="$fb_home"
