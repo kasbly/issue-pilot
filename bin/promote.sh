@@ -6,6 +6,14 @@
 . "$(dirname "$0")/lib.sh"
 cd "$ISSUE_PILOT_HOME"
 
+# weekly release note: one summary per week instead of one per release; runs ahead of
+# the promotion lock so a long promotion cannot hold it back (announce.sh has its own)
+if [ "${ANNOUNCE_ENABLED:-false}" = "true" ] && [ "${ANNOUNCE_SCHEDULE:-release}" = "weekly" ] && announce_due; then
+  ann_date '+%G-W%V' >"$STATE_DIR/announce-week"   # a failed note retries via announce-pending
+  log "announce: weekly note"
+  bash "$PKG_DIR/bin/announce.sh" || log "weekly announce failed (details: state/announce.log) — retried hourly"
+fi
+
 exec 9>"$STATE_DIR/promote.lock"
 flock -n 9 || { log "promotion already running — skipping"; exit 0; }
 
@@ -128,7 +136,7 @@ fi
 
 echo "$(date +%s) $outcome" >"$STATE_DIR/promotion-last"
 # release note for non-technical users — only after a fully verified release
-if [ "$outcome" = "succeeded" ] && [ "${ANNOUNCE_ENABLED:-false}" = "true" ]; then
+if [ "$outcome" = "succeeded" ] && [ "${ANNOUNCE_ENABLED:-false}" = "true" ] && [ "${ANNOUNCE_SCHEDULE:-release}" != "weekly" ]; then
   ANNOUNCE_FROM="$prod_before" bash "$PKG_DIR/bin/announce.sh" || log "announce failed (details: state/announce.log)"
 fi
 log "promotion $outcome after $(( ($(date +%s) - start) / 60 ))m (details: state/promotion.log)"

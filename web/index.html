@@ -537,13 +537,17 @@ function campaignPane() {
     ${c.history ? `<div class="status-line">${esc(c.history)}</div>` : ""}`;
 }
 
+const DAYS = ["", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const hour12 = h => `${(h % 12) || 12}:00 ${h < 12 ? "AM" : "PM"}`;
 function tenantPane() {
-  const a = S.announce || {};
+  const a = S.announce || {}, weekly = a.schedule === "weekly";
   return `
     <div class="crumb">Tenant note · release announcements</div>
-    <div class="headline">${a.enabled ? "After each release, post a short summary to the tenants' Telegram · skips internal-only releases." : "Release notes are disabled."}</div>
-    <div class="now"><span class="pulse" style="${a.pending ? "background:var(--warn)" : "background:var(--dim);animation:none"}"></span>Right now: ${a.pending ? "retry pending — next hourly tick" : a.last ? `idle — last ${esc(a.last.outcome)} ${ago(a.last.ts)}` : "idle — nothing posted yet"}${tokBadge(lastRunOf("note"))}</div>
-    ${previewBox(a.last ? `Last note ${esc(a.last.outcome)} ${ago(a.last.ts)} covering <em>${a.last.commits ?? "–"}</em> changes. Posting now sends everything shipped since then.` : "Nothing posted yet — the first note covers everything shipped so far.")}
+    <div class="headline">${!a.enabled ? "Release notes are disabled."
+      : weekly ? `Every ${DAYS[a.weekday] || "week"} at ${hour12(a.hour)}${a.tz ? ` (${esc(a.tz)})` : ""}, post one summary to the tenants' Telegram of everything shipped that week · skips a week with nothing user-visible.`
+      : "After each release, post a short summary to the tenants' Telegram · skips internal-only releases."}</div>
+    <div class="now"><span class="pulse" style="${a.pending ? "background:var(--warn)" : "background:var(--dim);animation:none"}"></span>Right now: ${a.pending ? "retry pending — next hourly tick" : a.last ? `idle — last ${esc(a.last.outcome)} ${ago(a.last.ts)}` : "idle — nothing posted yet"}${weekly && a.next_ts ? ` · next note ${a.next_ts <= NOW ? "on the next hourly check" : new Date(a.next_ts*1000).toLocaleString([], {weekday:"short", month:"short", day:"numeric", hour:"numeric", minute:"2-digit", hour12:true})}` : ""}${tokBadge(lastRunOf("note"))}</div>
+    ${previewBox(a.last ? `Last note ${esc(a.last.outcome)} ${ago(a.last.ts)} covering <em>${a.last.commits ?? "–"}</em> changes. ${weekly ? "The next weekly note, or posting now, sends" : "Posting now sends"} everything shipped since then.` : "Nothing posted yet — the first note covers everything shipped so far.")}
     <div class="section">${announceBlock()}</div>`;
 }
 

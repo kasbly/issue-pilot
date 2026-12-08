@@ -8,11 +8,15 @@ Rules:
   internal guardrails, developer tooling, and fixes of bugs that never reached users.
 - Be SHORT: one header line, then 3–8 bullets ("•"), each one plain sentence. Merge
   related commits into one bullet. No closing paragraph.
-- Header: "🚀 New update — version $ANNOUNCE_VERSION" (drop the version part if it is empty) then a blank line.
+- This note covers: $ANNOUNCE_PERIOD ("weekly" = everything shipped over the past week;
+  "release" = one release).
+- Header, then a blank line: for a weekly note "🗓️ This week's updates"; for a release
+  "🚀 New update — version $ANNOUNCE_VERSION" (drop the version part if it is empty).
+  A weekly note may run to 10 bullets, grouped under short area headings.
 - If NOTHING in the input is user-visible, reply with exactly: SKIP
 
 ## Commits that reached production ($ANNOUNCE_COUNT, range $ANNOUNCE_RANGE)
 $ANNOUNCE_COMMITS
 
-## Changelog lines added in this release (may be empty)
+## Changelog lines added in this range (may be empty)
 $ANNOUNCE_CHANGELOG

@@ -264,6 +264,16 @@ PROMOTE_CMD='claude -p "$(envsubst < examples/promote.md)" --model opus --effort
 # exactly SKIP posts nothing (internal-only release). Deferred/failed runs retry on
 # the hourly promote tick; the panel's Release card has Preview / Post buttons.
 ANNOUNCE_ENABLED=false
+# When to post: "release" = after every verified promotion; "weekly" = one note per
+# week covering everything shipped since the last one (checked on promote's hourly tick)
+#ANNOUNCE_SCHEDULE=weekly
+#ANNOUNCE_WEEKDAY=1          # 1=Monday … 7=Sunday
+#ANNOUNCE_HOUR=9             # 0-23, in ANNOUNCE_TZ
+#ANNOUNCE_TZ=Asia/Riyadh     # default: the server's time zone
+#ANNOUNCE_MAX_COMMITS=1500   # subjects fed to the model (a busy week is ~650)
+# Several tenant groups: ANNOUNCE_AUDIENCES="a b" + announce-audiences/<name>.conf in
+# the working dir (overrides such as ANNOUNCE_TG_CHAT or a prompt swap), one cursor each
+#ANNOUNCE_AUDIENCES="dokanmazad storm"
 ANNOUNCE_CMD='claude -p "$(envsubst < examples/announce.md)" --model sonnet --dangerously-skip-permissions'
 # Codex fallback when no Claude account is behind its pace line (writes to $ANNOUNCE_OUT
 # because codex exec's stdout is noisy):

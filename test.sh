@@ -111,4 +111,26 @@ rm -f "$tmp/state/paused"
 [ -f "$tmp/notified" ] || { echo "FAIL: concurrency changes did not notify"; exit 1; }
 echo "ok   changes notify"
 
+# weekly release-note slot (lib.sh announce_due / announce_next), relative to "now" in UTC
+make_conf always "" 3
+( . bin/lib.sh
+  ANNOUNCE_TZ=UTC
+  read -r dow hour week < <(TZ=UTC date '+%u %H %G-W%V'); hour=$((10#$hour))
+  rm -f "$STATE_DIR/announce-week"
+  ANNOUNCE_WEEKDAY=$dow ANNOUNCE_HOUR=0
+  announce_due || { echo "FAIL weekly: slot passed today, nothing sent — should be due"; exit 1; }
+  echo "$week" >"$STATE_DIR/announce-week"
+  ! announce_due || { echo "FAIL weekly: already sent this week — should not be due"; exit 1; }
+  rm -f "$STATE_DIR/announce-week"
+  if [ "$hour" -lt 23 ]; then ANNOUNCE_HOUR=$((hour + 1))
+    ! announce_due || { echo "FAIL weekly: slot later today — should not be due yet"; exit 1; }; fi
+  if [ "$dow" -gt 1 ]; then ANNOUNCE_WEEKDAY=$((dow - 1)) ANNOUNCE_HOUR=23
+    announce_due || { echo "FAIL weekly: slot was earlier this week — should be due"; exit 1; }; fi
+  if date -d now >/dev/null 2>&1; then   # GNU date only (the server); BSD date has no -d
+    ANNOUNCE_WEEKDAY=$dow ANNOUNCE_HOUR=0; echo "$week" >"$STATE_DIR/announce-week"
+    n=$(announce_next); [ "$n" -gt $(( $(date +%s) + 5 * 86400 )) ] || { echo "FAIL weekly: after this week's note, next should be next week"; exit 1; }
+  fi
+) || exit 1
+echo "ok   weekly release-note slot"
+
 echo "all checks passed"

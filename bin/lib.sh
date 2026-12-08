@@ -38,6 +38,27 @@ pick_claude_account() {
   return 1
 }
 
+# --- weekly release note (ANNOUNCE_SCHEDULE=weekly) ---------------------------
+# The slot is ANNOUNCE_WEEKDAY (1=Mon … 7=Sun) at ANNOUNCE_HOUR (0-23) in ANNOUNCE_TZ
+# (default: the server's zone); state/announce-week holds the ISO week already sent.
+ann_date() { env ${ANNOUNCE_TZ:+TZ=$ANNOUNCE_TZ} date "$@"; }
+# announce_due: 0 once this week's slot has passed and its note has not been started
+announce_due() {
+  local dow hour week
+  read -r dow hour week < <(ann_date '+%u %H %G-W%V')
+  [ "$(cat "$STATE_DIR/announce-week" 2>/dev/null)" != "$week" ] || return 1
+  [ "$dow" -gt "${ANNOUNCE_WEEKDAY:-1}" ] ||
+    { [ "$dow" -eq "${ANNOUNCE_WEEKDAY:-1}" ] && [ "$((10#$hour))" -ge "${ANNOUNCE_HOUR:-9}" ]; }
+}
+# announce_next: epoch of the next slot that has not run (now, when one is due)
+announce_next() {
+  local days=(x monday tuesday wednesday thursday friday saturday sunday)
+  local slot="${days[${ANNOUNCE_WEEKDAY:-1}]} ${ANNOUNCE_HOUR:-9}:00"
+  if announce_due; then date +%s
+  elif [ "$(cat "$STATE_DIR/announce-week" 2>/dev/null)" = "$(ann_date '+%G-W%V')" ]; then ann_date -d "next $slot" +%s
+  else ann_date -d "$slot" +%s; fi   # later this week (today, if it is the day)
+}
+
 # credit_left CREDENTIALS_FILE: prints the dollars of included credit still backing
 # that Claude account (bucket written by usage-claude.sh); fails when none is live.
 # A live credit covers the account past its plan windows, so the pace line, the

@@ -247,10 +247,15 @@ a_prev=""; a_prev_ts=0
 if [ -f "$STATE_DIR/announce-preview.txt" ]; then
   a_prev=$(head -c 3000 "$STATE_DIR/announce-preview.txt"); a_prev_ts=$(stat -c %Y "$STATE_DIR/announce-preview.txt")
 fi
+a_sched="${ANNOUNCE_SCHEDULE:-release}"; a_next=0
+[ "$a_sched" = weekly ] && a_next=$(announce_next 2>/dev/null || echo 0)
 announce=$(jq -n --arg enabled "${ANNOUNCE_ENABLED:-false}" --argjson pending "$a_pending" \
+  --arg sched "$a_sched" --argjson wday "${ANNOUNCE_WEEKDAY:-1}" --argjson hour "${ANNOUNCE_HOUR:-9}" \
+  --arg tz "${ANNOUNCE_TZ:-}" --argjson next "${a_next:-0}" \
   --argjson last_ts "${al_ts:-0}" --arg last_outcome "${al_outcome:-}" --argjson last_n "${al_n:-0}" \
   --argjson prev_ts "$a_prev_ts" --arg prev "$a_prev" \
   '{enabled:($enabled=="true"), pending:$pending,
+    schedule:$sched, weekday:$wday, hour:$hour, tz:(if $tz=="" then null else $tz end), next_ts:(if $next==0 then null else $next end),
     last:(if $last_ts==0 then null else {ts:$last_ts, outcome:$last_outcome, commits:$last_n} end),
     preview:(if $prev_ts==0 then null else {ts:$prev_ts, text:$prev} end)}')
 

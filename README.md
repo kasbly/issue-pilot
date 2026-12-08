@@ -247,10 +247,13 @@ reserve CI runners for promotion jobs (route on base = staging/main) so releases
 never queue behind the worker lanes.
 
 **Release notes for your users (optional).** With `ANNOUNCE_ENABLED=true`, every
-verified release also produces a short plain-language note — the commits that
+verified release — or, with `ANNOUNCE_SCHEDULE=weekly`, one slot a week
+(`ANNOUNCE_WEEKDAY`, `ANNOUNCE_HOUR`, `ANNOUNCE_TZ`; default Monday 9:00) — produces a
+short plain-language note — the commits that
 reached production since the last note, summarized by a model with *your* prompt
 ([examples/announce.md](examples/announce.md), any language, any audience; sees
-`$ANNOUNCE_COMMITS`, `$ANNOUNCE_CHANGELOG`, `$ANNOUNCE_VERSION`, …) — and posts it
+`$ANNOUNCE_COMMITS`, `$ANNOUNCE_CHANGELOG`, `$ANNOUNCE_VERSION`, `$ANNOUNCE_PERIOD`, …;
+`ANNOUNCE_AUDIENCES` sends one note per tenant group, each with its own prompt and cursor) — and posts it
 with `ANNOUNCE_POST_CMD` (Telegram example in the conf). `SKIP` from the model means
 "internal-only, say nothing". `issue-pilot announce --dry-run` and the panel's
 **Preview note** button show the note without posting; **Post note** sends whatever
