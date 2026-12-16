@@ -22,7 +22,8 @@ if ! resp=$(fetch_usage); then
   # idle accounts stop refreshing their access token; a minimal session refreshes it
   # through the official path, then retry once
   echo "usage-claude: token stale for $CREDS — pinging to refresh" >&2
-  CLAUDE_CONFIG_DIR="$(dirname "$CREDS")" timeout 90 claude -p "Reply with exactly: OK" --effort low >/dev/null 2>&1 || true
+  # without the long-lived token: this ping exists to refresh the LOGIN, which the token would bypass
+  env -u CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CONFIG_DIR="$(dirname "$CREDS")" timeout 90 claude -p "Reply with exactly: OK" --effort low >/dev/null 2>&1 || true
   resp=$(fetch_usage) || { echo "usage-claude: still failing after refresh" >&2; exit 1; }
 fi
 pct=$(jq -r '.seven_day.utilization // empty' <<<"$resp")

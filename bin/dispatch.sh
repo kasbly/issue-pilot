@@ -111,6 +111,8 @@ while true; do
       label=$(lane_get "$id" LABEL "$id")
       log "lane $id: starting batch (concurrency=$c)"
       date +%s >"$STATE_DIR/lane-$id.batch-started"
+      # a Claude lane runs on its account's long-lived token when one is saved
+      ctok=$(claude_token "$(dirname "$(lane_get "$id" CREDENTIALS /nonexistent/x)")" || true)
       CONCURRENCY=$c BATCH_SIZE=$(lane_get "$id" BATCH_SIZE "$BATCH_SIZE") GH_REPO=$GH_REPO \
         BASE_BRANCH="${BASE_BRANCH:-main}" AUTO_MERGE="${AUTO_MERGE:-false}" \
         MERGE_METHOD="${MERGE_METHOD:---merge}" \
@@ -120,7 +122,7 @@ while true; do
         LANE_NAME="$label" LANE_SLUG="pilot-$id" CAMPAIGN_LABEL="${CAMPAIGN_LABEL:-}" \
         LANE_MODEL="$(lane_get "$id" MODEL)" LANE_EFFORT="$(lane_get "$id" EFFORT)" \
         PROTECTED_PATHS="${PROTECTED_PATHS:-}" \
-        setsid bash -c "$(lane_get "$id" CMD 'echo "lane has no CMD configured" >&2; exit 1')" \
+        env ${ctok:+CLAUDE_CODE_OAUTH_TOKEN=$ctok} setsid bash -c "$(lane_get "$id" CMD 'echo "lane has no CMD configured" >&2; exit 1')" \
         >>"$STATE_DIR/batch-$id.log" 2>&1 &
       lane_pid[$id]=$! # setsid: the batch leads its own process group, so a lane
                        # stop can kill orchestrator AND subagents together

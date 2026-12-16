@@ -188,9 +188,9 @@ if [ -n "${CLIS:-}" ] && { [ ! -f "$cli_stamp" ] || [ $(( $(date +%s) - $(stat -
   # release; record the id each resolves to today so the panel can show it next
   # to the alias. ponytail: one single-turn `claude -p` per alias (cents), daily.
   if command -v claude >/dev/null; then
-    aliases='{}'
+    aliases='{}'; atok=$(claude_token "$HOME/.claude" || true)
     for a in ${CLAUDE_ALIASES:-sonnet haiku opus fable}; do
-      id=$(cd /tmp && timeout 120 claude -p "reply ok" --model "$a" --max-turns 1 --output-format json 2>/dev/null | jq -r '.modelUsage | keys[0] // empty' 2>/dev/null || true)
+      id=$(cd /tmp && timeout 120 env ${atok:+CLAUDE_CODE_OAUTH_TOKEN=$atok} claude -p "reply ok" --model "$a" --max-turns 1 --output-format json 2>/dev/null | jq -r '.modelUsage | keys[0] // empty' 2>/dev/null || true)
       [ -n "$id" ] && aliases=$(jq -c --arg a "$a" --arg id "$id" '. + {($a):$id}' <<<"$aliases")
     done
     [ "$aliases" != '{}' ] && echo "$aliases" >"$STATE_DIR/claude-model-aliases.json"

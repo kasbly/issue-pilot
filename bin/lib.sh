@@ -22,6 +22,12 @@ lane_disabled() { [ -f "$STATE_DIR/lane-$1.disabled" ]; }
 # per-lane config lookup with fallback: lane_get <id> <KEY> [default]
 lane_get() { local v="LANE_${1}_${2}"; echo "${!v:-${3:-}}"; }
 
+# claude_token DIR: the account's long-lived token from `claude setup-token`, saved
+# as DIR/oauth-token (valid 1 year). Sessions run on it (CLAUDE_CODE_OAUTH_TOKEN), so
+# a revoked login no longer stops the work. It is inference-only — it cannot read
+# the usage endpoint — so usage still comes from DIR's ordinary login.
+claude_token() { [ -s "$1/oauth-token" ] && head -1 "$1/oauth-token"; }
+
 # route the next agent session to the Claude account with the most headroom.
 # Returns 1 (and exports nothing) when NO account is behind its pace line — callers
 # must defer the session rather than burn an account that is already ahead.
@@ -31,6 +37,7 @@ pick_claude_account() {
   local name dir
   if read -r name dir < <(bash "$PKG_DIR/bin/pick-account.sh" 2>/dev/null) && [ -n "${dir:-}" ]; then
     export CLAUDE_CONFIG_DIR="$dir"
+    local t; if t=$(claude_token "$dir"); then export CLAUDE_CODE_OAUTH_TOKEN="$t"; else unset CLAUDE_CODE_OAUTH_TOKEN; fi
     log "billing this session to Claude account '$name' (${ONLY_ACCOUNT:+pinned}${ONLY_ACCOUNT:-most headroom})"
     return 0
   fi

@@ -297,6 +297,10 @@ ANNOUNCE_CMD='claude -p "$(envsubst < examples/announce.md)" --model sonnet --da
 # are never used (the session defers and retries) — so no account is exhausted
 # before its reset. Leave empty to use the default account.
 #CLAUDE_ACCOUNTS="main:$HOME/.claude work:$HOME/.claude-work"
+# Unattended servers: give each account a long-lived token so a revoked login does not
+# stop the work — run `CLAUDE_CONFIG_DIR=<dir> claude setup-token` and save the printed
+# token as <dir>/oauth-token (chmod 600; valid 1 year). Lanes and scanners then run on it.
+# The token cannot read usage, so keep the ordinary login too: the pacer reads usage from it.
 #ORCH_MAX_DRIFT=0                    # eligible only when drift is below this (0 = must be behind the line)
 #ORCH_MAX_USED=95                    # never touch an account above this usage, regardless of drift
 
