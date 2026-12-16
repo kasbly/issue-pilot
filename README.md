@@ -45,6 +45,7 @@ and every agent-specific behavior is a shell command in one config file.
 | **pace** | `issue-pilot-pace.timer` (hourly) | Writes each lane's concurrency to `state/lane-<id>.concurrency`: `always` lanes get their fixed number, `window` lanes follow their account's burn line, and the server's resource budget is split across lanes by pace headroom. |
 | **promote** | `issue-pilot-promote.timer` (hourly) | Counts commits waiting on `BASE_BRANCH`; past `PROMOTE_AFTER_COMMITS`, releases them to production in verified rounds. |
 | **campaign** | `issue-pilot-campaign.timer` (every 2 h) | If a campaign is active and its issues are nearly drained, runs a gap analysis against the goal and files what is missing. |
+| **quality** | `issue-pilot-quality.timer` (hourly check, runs once a day) | Runs the repo's own AI-reply quality pipeline and opens one PR for a person to review. |
 | **status** | `issue-pilot-status.timer` (5 min) + `issue-pilot-web.service` | Refreshes `web/status.json` and serves the panel with its write API. |
 
 ## Install
@@ -77,7 +78,7 @@ Cloned somewhere other than `/opt/issue-pilot`? Update the paths in the unit fil
 (`issue-pilot init` does this templating for you). Needs: `bash`, `gh` (authenticated),
 `jq`, `curl`, `awk`, `flock`, `envsubst`, `python3` (panel + cost ledger). Run
 `./test.sh` to verify the pacer math. Add `issue-pilot-promote.timer` and
-`issue-pilot-campaign.timer` when you turn those loops on.
+`issue-pilot-campaign.timer` and `issue-pilot-quality.timer` when you turn those loops on.
 
 ## Commands
 
@@ -89,6 +90,7 @@ Cloned somewhere other than `/opt/issue-pilot`? Update the paths in the unit fil
 | `issue-pilot promote [--now]` | run the release check once; `--now` skips the enabled/threshold gates |
 | `issue-pilot announce [--dry-run]` | post (or preview) the release note for commits shipped since the last one |
 | `issue-pilot campaign set "<goal>" \| pause \| resume \| done \| status \| tick` | drive the goal loop |
+| `issue-pilot quality [--now \| after-release]` | run today's quality pass if due; `--now` runs one regardless; `after-release` runs `QUALITY_AFTER_RELEASE_CMD` |
 | `issue-pilot dispatch` | the dispatcher loop in the foreground (what systemd runs) |
 | `issue-pilot version` | package version |
 
@@ -275,6 +277,21 @@ Set `CAMPAIGN_BROWSER_URL` (plus `CAMPAIGN_LOGIN_EMAIL` / `_PASSWORD` for a
 **dedicated test account**) and the agent validates in a real browser against your
 staging site. `pause` / `resume` / `done` control it; the panel does the same.
 
+## Quality — the daily AI-reply pass (optional)
+
+Once a day at `QUALITY_HOUR` (in `QUALITY_TZ`), one agent session
+([examples/quality.md](examples/quality.md)) follows the repo's own quality pipeline
+document (`QUALITY_PIPELINE_DOC`): it collects reports, judges them, writes a failing
+test for each real problem, fixes it at the source, proves it, and opens **one** PR
+from `quality/<date>` against `BASE_BRANCH`. A problem that needs a person's decision
+becomes an issue labelled `QUALITY_LABEL`. The pilot assigns both to `QUALITY_ASSIGNEE`,
+never merges the PR (merge-janitor only lands `pilot-*` branches), and never works the
+issues: the dispatcher skips `QUALITY_LABEL`, label-guard never marks one ready, and
+each pass strips `READY_LABEL` from any that carries it. After each
+verified promotion, `QUALITY_AFTER_RELEASE_CMD` runs (for example: wait for the
+deploy, apply the changed content, republish the tests people rate). The panel's
+Quality view shows the last pass, its PR, the open decisions, and has Run now.
+
 ## The panel — mission desk
 
 `issue-pilot-web.service` serves `web/` plus a small write API — bind it to a
@@ -310,7 +327,7 @@ Write API (`POST /api/action`, JSON `{"action": …}`): `system_pause` /
 `PROMOTE_AFTER_COMMITS`, `BATCH_SIZE`, `PR_WIP_LIMIT`, promotion / campaign /
 fallback model and effort); `claude_role_toggle`; `promote_now`;
 `announce_preview` / `announce_now`; `campaign_set` / `campaign_pause` /
-`campaign_resume` / `campaign_done`. `GET /api/prompt?name=<dim>` returns a scanner
+`campaign_resume` / `campaign_done`; `quality_now`. `GET /api/prompt?name=<dim>` returns a scanner
 template and its last sent snapshot.
 
 ## Cost ledger

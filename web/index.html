@@ -252,7 +252,7 @@ async function api(payload, msg) {
 }
 
 /* ---------- data-derived vocab ---------- */
-const KNOWN_MODELS = ["grok-4.7","grok-4.7-build-fast","grok-4.6","grok-4.5","fable","claude-fable-5-2","claude-opus-5-5","sonnet","haiku","gpt-6.2-sol","gpt-6.2-astra","gpt-6.1-terra","gpt-6-luna"];
+const KNOWN_MODELS = ["grok-4.7","grok-4.7-build-fast","grok-4.6","grok-4.5","fable","claude-fable-5-2","claude-opus-5-5","sonnet","haiku","gpt-6.3-astra","gpt-6.2-sol","gpt-6.1-terra","gpt-6-luna"];
 const EFFORTS = ["low","medium","high","xhigh","max"];
 const modelFam = m => /^grok/.test(m) ? "Grok" : /^gpt/.test(m) ? "Codex" : "Claude";
 /* a bare Claude alias floats with the CLI release — show the id it resolves to today */
@@ -292,6 +292,7 @@ const POPS = {
   promoteAfter: cur => flat([...new Set([25,50,75,100,150, cur].filter(v => typeof v === "number"))].sort((a,b)=>a-b)),
   refillThresh: cur => flat([...new Set([10,20,30,40,50, cur].filter(v => typeof v === "number"))].sort((a,b)=>a-b)),
   batch: cur => flat([...new Set([1,2,3,5,10,25, cur].filter(v => typeof v === "number"))].sort((a,b)=>a-b)),
+  hour: () => flat([...Array(24).keys()]),
 };
 
 /* ---------- popover-apply handlers ---------- */
@@ -325,7 +326,7 @@ function previewBox(text) {
 
 /* ---------- rail ---------- */
 function railData() {
-  const r = S.refill || {}, promo = S.promotion || {}, camp = S.campaign || {}, ann = S.announce || {};
+  const r = S.refill || {}, promo = S.promotion || {}, camp = S.campaign || {}, ann = S.announce || {}, q = S.quality || {};
   const live = (S.lanes||[]).reduce((n,l) => n + (l.workers_live || 0), 0);
   const resting = (S.accounts||[]).filter(a => {
     if (a.used_pct == null || !a.resets_at) return false;
@@ -339,6 +340,8 @@ function railData() {
     { id:"release", nm:"Release", dot: promo.active ? "gold" : "",
       st: promo.active ? "promoting" : `${promo.waiting ?? "–"}/${promo.threshold ?? "–"}` },
     { id:"campaign", nm:"Campaign", dot: camp.status === "active" ? "run" : "", st: camp.status || "none" },
+    { id:"quality", nm:"Quality", dot: q.active ? "run" : q.needs_you > 0 ? "warn" : "",
+      st: q.active ? "running" : !q.enabled ? "off" : q.next ? "in " + fmtDur(q.next - NOW) : "–" },
     { id:"tenant", nm:"Tenant note", dot: ann.pending ? "warn" : "",
       st: !ann.enabled ? "off" : ann.pending ? "retry pending" : "idle" },
     { id:"spend", nm:"Spend",
@@ -537,6 +540,29 @@ function campaignPane() {
     ${c.history ? `<div class="status-line">${esc(c.history)}</div>` : ""}`;
 }
 
+function qualityPane() {
+  const q = S.quality || {};
+  const at = h => h == null ? "–" : `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`;
+  const l = q.last;
+  const preview = !q.enabled ? "The daily pass is off — Run now still works."
+    : `Next pass ${q.next ? `in ${fmtDur(q.next - NOW)}` : "–"}: it collects everything reported since the last pass, writes a failing test for each real problem, fixes and proves it, and opens one PR${q.assignee ? ` for <em>${esc(q.assignee)}</em> to review and merge` : ""}. Decisions it cannot make become <em>${esc(q.label || "")}</em> issues${q.assignee ? ` assigned to <em>${esc(q.assignee)}</em>` : ""}; the worker lanes never take them.`;
+  const confirming = UI.confirmAct === "qualityNow";
+  return `
+    <div class="crumb">Quality · daily AI-reply pass</div>
+    <div class="headline">Run every day at hour ${chip(q.hour, "hour", { k:"setting", key:"QUALITY_HOUR" })} (${at(q.hour)}${q.tz ? ` ${esc(q.tz)}` : ""}) · using ${chip(q.model, "model", { k:"setting", key:"QUALITY_MODEL", engine:q.engine })} (${chip(q.effort, "effort", { k:"setting", key:"QUALITY_EFFORT", engine:q.engine || famEngine(q.model) })})${q.enabled ? "" : ` <span class="tag">off</span>`}.</div>
+    <div class="now"><span class="pulse"></span>Right now: ${S.paused ? "paused by you" : q.active ? `RUNNING${q.since ? ` · since ${new Date(q.since*1000).toLocaleTimeString([], {hour:"numeric", minute:"2-digit"})} (${fmtDur(NOW - q.since)})` : ""}` : q.enabled ? `waiting for ${at(q.hour)}` : "off"}${tokBadge(lastRunOf("quality"))}</div>
+    <div class="status-line">${l ? `last pass: <span class="${l.outcome === "finished" ? "ok" : "warn"}">${esc(l.outcome)}</span> · ${ago(l.ts)} · ${l.pr ? `<a href="${escA(l.pr)}" target="_blank" rel="noopener">its PR</a>` : "no PR"} · ${l.filed} filed for a decision` : "no pass recorded yet"}</div>
+    <div class="status-line">${q.needs_you ?? "–"} open issue${q.needs_you === 1 ? "" : "s"} waiting for a decision${q.after_release ? ` · last after-release step: <span class="${q.after_release.outcome === "ok" ? "ok" : "warn"}">${esc(q.after_release.outcome)}</span> ${ago(q.after_release.ts)}` : ""}</div>
+    ${previewBox(preview)}
+    <div class="section" style="display:flex;gap:10px;flex-wrap:wrap">
+      <button class="btn" data-act="qualityToggle">${q.enabled ? "Turn the daily pass off" : "Turn the daily pass on"}</button>
+      <button class="btn" data-act="viewQualityPrompt">View prompt</button>
+      ${q.active ? "" : `<button class="btn warn${confirming ? " confirm" : ""}" data-act="qualityNow">${confirming ? "Click again to start a pass now (uses model quota)" : "Run now"}</button>`}
+    </div>
+    ${q.report ? `<div class="section"><button class="disc${UI.qReportOpen ? " open" : ""}" data-act="toggleQReport"><span class="car">▸</span>latest report</button>
+      ${UI.qReportOpen ? `<div class="tg-card" style="margin-top:10px"><pre dir="auto">${esc(q.report)}</pre></div>` : ""}</div>` : ""}`;
+}
+
 const DAYS = ["", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const hour12 = h => `${(h % 12) || 12}:00 ${h < 12 ? "AM" : "PM"}`;
 function tenantPane() {
@@ -629,7 +655,11 @@ function accountsPane() {
     const drift = (a.used_pct != null && expected != null) ? expected - a.used_pct : null;
     const cls = a.logged_out ? "bad" : creditLive(a) ? "ok" : drift == null ? "dim" : drift > 10 ? "warn" : drift < -10 ? "bad" : "ok";
     const reloginLeft = a.relogin_by ? a.relogin_by - NOW : null;
-    const reloginTxt = reloginLeft != null && !a.logged_out
+    // a long-lived token outranks the login's re-login date: it is what keeps the work running
+    const tokenLeft = a.token_until ? a.token_until - NOW : null;
+    const reloginTxt = tokenLeft != null
+      ? ` · <span class="${tokenLeft < 30*86400 ? "warn" : "dim"}">token valid until ${new Date(a.token_until*1000).toLocaleDateString([], {year:"numeric", month:"short", day:"numeric"})}</span>`
+      : reloginLeft != null && !a.logged_out
       ? ` · <span class="${reloginLeft < 5*86400 ? "warn" : "dim"}">re-login by ${new Date(a.relogin_by*1000).toLocaleDateString([], {month:"short", day:"numeric"})}</span>` : "";
     const driftTxt = a.logged_out ? "logged out — re-login needed"
       : a.usage_note ? "connected"
@@ -650,7 +680,7 @@ function accountsPane() {
         ${a.no_usage_api ? `<div class="sub" style="margin-top:6px">${a.logged_out ? "lanes idle until re-login" : a.usage_note ? esc(a.usage_note) + " — no weekly limit to pace against" : "connected — no usage API"}</div>`
           : `<div class="bar"><i class="${drift != null && drift < -10 ? "warn" : ""}" style="width:${a.used_pct ?? 0}%"></i>
              ${expected != null ? `<span class="pace" style="left:${expected}%" title="ideal pace ${expected.toFixed(0)}%"></span>` : ""}</div>`}
-        <div class="sub" style="margin-top:6px">${a.logged_out ? (a.no_usage_api ? "" : "lanes idle until re-login") : a.no_usage_api ? "" : `resets in ${fmtDur(secs)}`}${esc(stale)}${reloginTxt}</div>${creditTxt}</div>
+        <div class="sub" style="margin-top:6px">${a.logged_out ? (a.no_usage_api ? "" : "lanes idle until re-login") : a.no_usage_api ? "" : a.used_pct == null && a.usage_note ? esc(a.usage_note) : `resets in ${fmtDur(secs)}`}${esc(stale)}${reloginTxt}</div>${creditTxt}</div>
       <div style="text-align:right;flex:none">
         <div class="lbl">${a.used_pct != null ? a.used_pct.toFixed(1) + "%" : a.logged_out ? "✗" : a.no_usage_api ? (a.connected ? "✓" : "✗") : "–"}</div>
         <div class="sub" style="color:var(--${cls === "ok" ? "accent" : cls === "dim" ? "dim" : cls})">${driftTxt}</div>
@@ -688,7 +718,7 @@ function needsPane() {
 }
 
 const PANES = { scanner:scannerPane, workers:workersPane, release:releasePane,
-                campaign:campaignPane, tenant:tenantPane, spend:spendPane,
+                campaign:campaignPane, quality:qualityPane, tenant:tenantPane, spend:spendPane,
                 accounts:accountsPane, needs:needsPane };
 
 /* ---------- prompt modal ---------- */
@@ -708,10 +738,12 @@ function promptModal() {
   let body;
   if (!p) body = `<div class="mnote">loading…</div>`;
   else if (p.error) body = `<div class="mnote">couldn't load prompt — API unreachable</div>`;
+  else if (UI.promptTab === "doc")
+    body = p.doc != null ? `<pre>${esc(p.doc)}</pre>` : `<div class="mnote">no pipeline document configured (QUALITY_PIPELINE_DOC)</div>`;
   else if (UI.promptTab === "tmpl")
     body = p.template != null ? `<pre>${highlightVars(p.template)}</pre>` : `<div class="mnote">template file not found</div>`;
   else if (p.sent == null)
-    body = `<div class="mnote">no run captured yet — the snapshot is taken at the next launch of this scanner.</div>`;
+    body = `<div class="mnote">no run captured yet — the snapshot is taken at the next launch of this ${p.name === "quality" ? "pass" : "scanner"}.</div>`;
   else {
     const { cap, body: txt } = sentParts(p.sent);
     body = `${cap ? `<div class="cap">${esc(cap)}</div>` : ""}<pre>${esc(txt)}</pre>`;
@@ -726,14 +758,15 @@ function promptModal() {
       <div class="tabs">
         <button class="btn small${UI.promptTab === "tmpl" ? " sel" : ""}" data-act="ptab" data-tab="tmpl">Template</button>
         <button class="btn small${UI.promptTab === "sent" ? " sel" : ""}" data-act="ptab" data-tab="sent">As sent last run</button>
+        ${p && "doc" in p ? `<button class="btn small${UI.promptTab === "doc" ? " sel" : ""}" data-act="ptab" data-tab="doc">Pipeline it follows</button>` : ""}
       </div>
       <div class="mbody">${body}</div>
     </div></div>`;
 }
-async function openPrompt(name) {
+async function openPrompt(name, url) {
   UI.promptName = name; UI.promptTab = "tmpl"; UI.prompt = null; render();
   let p;
-  try { p = await (await fetch("/api/prompt?name=" + encodeURIComponent(name))).json(); }
+  try { p = await (await fetch(url || "/api/prompt?name=" + encodeURIComponent(name))).json(); }
   catch { p = { error: true }; }
   if (UI.promptName === name) { UI.prompt = p; render(); }
 }
@@ -862,6 +895,13 @@ document.addEventListener("click", e => {
   else if (a === "toggleAssess") { UI.assessOpen = !UI.assessOpen; render(); }
   else if (a === "pauseCampaign") api({ action: el.dataset.paused ? "campaign_resume" : "campaign_pause" },
       el.dataset.paused ? "campaign resumed" : "campaign paused — no more checks until you resume");
+  else if (a === "qualityToggle") { const on = (S.quality || {}).enabled;
+    api({ action:"setting", key:"QUALITY_ENABLED", value: on ? "false" : "true" },
+        on ? "Daily quality pass off" : "Daily quality pass on — runs at the set hour"); }
+  else if (a === "qualityNow") { if (needConfirm("qualityNow"))
+    api({ action:"quality_now" }, "quality pass started — this view shows it while it runs"); }
+  else if (a === "viewQualityPrompt") openPrompt("quality", "/api/prompt?loop=quality");
+  else if (a === "toggleQReport") { UI.qReportOpen = !UI.qReportOpen; render(); }
   else if (a === "doneCampaign") api({ action:"campaign_done" }, "campaign archived");
   else if (a === "newCampaign") { UI.newCampOpen = true; render(); }
   else if (a === "cancelCampaign") { UI.newCampOpen = false; render(); }

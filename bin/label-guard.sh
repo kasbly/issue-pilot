@@ -21,7 +21,8 @@ fixed=0
 created_label="${SCANNER_GUARD_LABELS%%,*}"
 if [ -n "$created_label" ]; then
   for iss in $(gh issue list -R "$GH_REPO" --state open --label "$created_label" --limit 100 \
-    --json number,labels --jq '.[] | select(([.labels[].name | startswith("status/")] | any) | not) | .number' 2>/dev/null); do
+    --json number,labels --jq '.[] | select(([.labels[].name | startswith("status/")] | any) | not)
+      | select([.labels[].name] | index("'"${QUALITY_LABEL:-quality/needs-you}"'") | not) | .number' 2>/dev/null); do
     if gh issue edit "$iss" -R "$GH_REPO" --add-label "$READY_LABEL" >/dev/null 2>&1; then
       log "label-guard: #$iss had no status/* label — added $READY_LABEL"
       fixed=$((fixed + 1))

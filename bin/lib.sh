@@ -66,6 +66,22 @@ announce_next() {
   else ann_date -d "$slot" +%s; fi   # later this week (today, if it is the day)
 }
 
+# --- daily quality pass (bin/quality.sh) ----------------------------------------
+# The slot is QUALITY_HOUR (0-23) in QUALITY_TZ; state/quality/day holds the date run.
+quality_date() { env ${QUALITY_TZ:+TZ=$QUALITY_TZ} date "$@"; }
+# quality_due: 0 once today's slot has passed and today's pass has not been started
+quality_due() {
+  [ "$(cat "$STATE_DIR/quality/day" 2>/dev/null)" != "$(quality_date +%F)" ] &&
+    [ "$((10#$(quality_date +%H)))" -ge "${QUALITY_HOUR:-3}" ]
+}
+# quality_next: epoch of the next slot that has not run (now, when one is due)
+quality_next() {
+  local slot="${QUALITY_HOUR:-3}:00"
+  if quality_due; then date +%s
+  elif [ "$(cat "$STATE_DIR/quality/day" 2>/dev/null)" = "$(quality_date +%F)" ]; then quality_date -d "tomorrow $slot" +%s
+  else quality_date -d "today $slot" +%s; fi
+}
+
 # credit_left CREDENTIALS_FILE: prints the dollars of included credit still backing
 # that Claude account (bucket written by usage-claude.sh); fails when none is live.
 # A live credit covers the account past its plan windows, so the pace line, the
@@ -82,7 +98,7 @@ ready_issues() {
   local dir=asc
   [ "${ISSUE_ORDER:-oldest}" = "newest" ] && dir=desc
   gh issue list -R "$GH_REPO" --state open --label "$READY_LABEL" \
-    --search "sort:created-$dir -label:$CLAIM_LABEL" \
+    --search "sort:created-$dir -label:$CLAIM_LABEL -label:\"${QUALITY_LABEL:-quality/needs-you}\"" \
     --limit 100 --json number --jq '.[].number'
 }
 

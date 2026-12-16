@@ -234,6 +234,37 @@ CAMPAIGN_MIN_OPEN=3                  # re-analyze only when open campaign issues
 #CAMPAIGN_LOGIN_PASSWORD=""
 CAMPAIGN_CMD='claude -p "$(envsubst < examples/campaign.md)" --model opus --effort high --dangerously-skip-permissions'
 
+# --- Quality (daily AI-reply quality pass) ---
+# Once a day one agent session follows the repo's own quality pipeline document
+# (QUALITY_PIPELINE_DOC, a path inside the repo): collect reports, judge them, write a
+# failing test for each real problem, fix it at the source, prove it, and open ONE PR
+# against BASE_BRANCH from quality/<date>. Problems that need a person's decision become
+# issues labelled QUALITY_LABEL. Both are assigned to QUALITY_ASSIGNEE; the pilot never
+# merges the PR, and its lanes never take QUALITY_LABEL issues (the dispatcher skips them,
+# label-guard never marks them ready, and each pass strips READY_LABEL from them).
+# See examples/quality.md. Manual run: `issue-pilot quality --now`.
+QUALITY_ENABLED=false                # hourly timer acts only when true
+QUALITY_HOUR=3                       # 0-23, in QUALITY_TZ
+#QUALITY_TZ=Asia/Riyadh              # default: the server's time zone
+QUALITY_LABEL="quality/needs-you"
+#QUALITY_PIPELINE_DOC="docs/quality-pipeline.md"
+#QUALITY_ASSIGNEE="github-login"     # reviews/merges the daily PR and decides its issues
+# Reference $QUALITY_MODEL / $QUALITY_EFFORT in the command to make them editable
+# from the panel's Quality view:
+#QUALITY_MODEL="gpt-6.3-astra"
+#QUALITY_EFFORT="high"
+#QUALITY_USES_CLAUDE=true            # fallback pace-gate switch when QUALITY_MODEL is unset
+# The prompt is QUALITY_PROMPT_FILE rendered with envsubst, plus QUALITY_PROMPT_EXTRA (a
+# site file appended as is, e.g. local setup notes); quality.sh passes it as $QUALITY_PROMPT
+# and the panel shows it under Quality → View prompt.
+#QUALITY_PROMPT_FILE="examples/quality.md"
+#QUALITY_PROMPT_EXTRA="quality-site.md"
+QUALITY_CMD='codex exec -m "$QUALITY_MODEL" -c model_reasoning_effort="$QUALITY_EFFORT" --dangerously-bypass-approvals-and-sandbox "$QUALITY_PROMPT"'
+# Optional: runs after each verified promotion, e.g. wait for the deploy, apply the
+# content the merged PRs changed, republish the tests people rate. It must wait for
+# the deploy itself — promotion ends at the merge.
+#QUALITY_AFTER_RELEASE_CMD=''
+
 # --- Promote (release loop: BASE_BRANCH → STAGING_BRANCH → PROD_BRANCH) ---
 # When enough commits have piled up on BASE_BRANCH, one strong agent session
 # promotes them to production through PRs, FIXING CI along the way (expect CI to

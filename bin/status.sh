@@ -23,7 +23,7 @@ CODEX_NAME="Codex"
 IFS=';' read -ra ACCTS <<<"${STATUS_ACCOUNTS:-}"
 for a in "${ACCTS[@]}"; do
   IFS='|' read -r name kind path <<<"$a"
-  used="" resets=0 stale=0 h5="" relogin_by=0 logged_out=false credit=null
+  used="" resets=0 stale=0 h5="" relogin_by=0 logged_out=false credit=null token_until=0 c_note=""
   if [ "$kind" = "grok" ]; then
     # Grok has no public usage API; usage-grok.sh reads `grok usage` (weekly limit % + reset)
     # a credentials file can outlive its login (xAI revoked it on 2026-11-30 and the
@@ -50,7 +50,13 @@ for a in "${ACCTS[@]}"; do
     # logged-out state so a dead account is a visible warning, not "no data"
     relogin_by=$(jq -r '.claudeAiOauth.refreshTokenExpiresAt // 0' "$path" 2>/dev/null || echo 0)
     relogin_by=$(( ${relogin_by:-0} / 1000 ))
-    logged_out=false; [ -z "$(jq -r '.claudeAiOauth.accessToken // empty' "$path" 2>/dev/null)" ] && logged_out=true
+    login_dead=false; [ -z "$(jq -r '.claudeAiOauth.accessToken // empty' "$path" 2>/dev/null)" ] && login_dead=true
+    # a long-lived token (DIR/oauth-token, 1 year from when it was saved) keeps the work
+    # going when the login dies; the login is then only needed for the usage numbers
+    token_until=0; tf="$(dirname "$path")/oauth-token"
+    [ -s "$tf" ] && token_until=$(( $(stat -c %Y "$tf") + 365 * 86400 ))
+    logged_out=$login_dead; [ "$token_until" -gt 0 ] && logged_out=false
+    c_note=""; $login_dead && [ "$token_until" -gt 0 ] && c_note="usage needs a re-login — work continues on the long-lived token"
     # usage-claude.sh self-heals stale tokens (idle accounts stop refreshing them),
     # so the card never shows "no data" for a merely-idle account
     if read -r u_pct u_secs u_h5 _ < <(CLAUDE_CREDENTIALS="$path" bash "$PKG_DIR/bin/usage-claude.sh" 2>/dev/null) && [ -n "${u_secs:-}" ]; then
@@ -89,7 +95,9 @@ for a in "${ACCTS[@]}"; do
   acc_rows+=("$(jq -n --arg name "$name" --arg kind "$kind" --arg used "${used:-}" \
     --argjson resets "${resets:-0}" --argjson stale "${stale:-0}" --arg h5 "${h5:-}" \
     --argjson relogin "${relogin_by:-0}" --argjson logged_out "${logged_out:-false}" --argjson credit "${credit:-null}" \
+    --argjson token_until "${token_until:-0}" --arg c_note "${c_note:-}" \
     '{name:$name, kind:$kind, relogin_by:(if $relogin==0 then null else $relogin end), logged_out:$logged_out,
+      token_until:(if $token_until==0 then null else $token_until end), usage_note:(if $c_note=="" then null else $c_note end),
       used_pct:(if $used=="" then null else ($used|tonumber) end),
       resets_at:(if $resets==0 then null else $resets end),
       five_hour_pct:(if $h5=="" then null else ($h5|tonumber) end),
@@ -118,6 +126,7 @@ while read -r pid etimes rest; do
     *"issue scanner"*)      role="scanner" ;;
     *"campaign analyst"*)   role="campaign" ;;
     *"release engineer"*)   role="promotion" ;;
+    *"quality engineer"*)   role="quality" ;;
   esac
   [ "$role" = "lane batch" ] && LIVE[$acct]=$(( ${LIVE[$acct]:-0} + 1 ))
   proc_rows+=("$(jq -n --arg a "$acct" --arg role "$role" --argjson pid "$pid" --argjson up "$etimes" \
@@ -353,6 +362,31 @@ campaign=$(jq -n --arg cmodel "${c_model:-}" --arg ceffort "${c_effort:-}" --arg
     assessment:(if $assess=="" then null else $assess end), open:$open, closed:$closed,
     history:(if $history=="" then null else $history end)}')
 
+# daily quality pass (quality.sh): last run, the open needs-you issues, next slot
+QDIR="$STATE_DIR/quality"
+read -r ql_ts ql_pr ql_filed ql_outcome 2>/dev/null <"$QDIR/last" || { ql_ts=0; ql_pr=-; ql_filed=0; ql_outcome=""; }
+read -r qa_ts qa_outcome 2>/dev/null <"$QDIR/after-release-last" || { qa_ts=0; qa_outcome=""; }
+q_active=false; q_since=0; [ -f "$QDIR/active" ] && { q_active=true; q_since=$(stat -c %Y "$QDIR/active"); }
+q_needs=$(gh issue list -R "$GH_REPO" --state open --label "${QUALITY_LABEL:-quality/needs-you}" --json number --jq length 2>/dev/null || echo 0)
+q_report=$(ls -1t "$QDIR"/report-*.md 2>/dev/null | head -1 || true)
+q_eng=$(sniff_engine "${QUALITY_CMD:-}")
+quality=$(jq -n --arg enabled "${QUALITY_ENABLED:-false}" --argjson hour "${QUALITY_HOUR:-3}" --arg tz "${QUALITY_TZ:-}" \
+  --arg model "${QUALITY_MODEL:-}" --arg effort "${QUALITY_EFFORT:-}" --arg eng "${q_eng:-}" \
+  --arg assignee "${QUALITY_ASSIGNEE:-}" --arg label "${QUALITY_LABEL:-quality/needs-you}" \
+  --argjson active "$q_active" --argjson since "${q_since:-0}" --argjson next "$(quality_next 2>/dev/null || echo 0)" \
+  --argjson needs "${q_needs:-0}" \
+  --argjson last_ts "${ql_ts:-0}" --arg last_pr "${ql_pr:--}" --argjson last_filed "${ql_filed:-0}" --arg last_outcome "${ql_outcome:-}" \
+  --argjson ar_ts "${qa_ts:-0}" --arg ar_outcome "${qa_outcome:-}" \
+  --arg report "$([ -n "$q_report" ] && head -c 4000 "$q_report" || true)" \
+  '{enabled:($enabled=="true"), hour:$hour, tz:(if $tz=="" then null else $tz end),
+    model:(if $model=="" then null else $model end), effort:(if $effort=="" then null else $effort end),
+    engine:(if $eng=="" then null else $eng end), assignee:(if $assignee=="" then null else $assignee end),
+    label:$label, active:$active, since:(if $since==0 then null else $since end),
+    next:(if $next==0 then null else $next end), needs_you:$needs,
+    last:(if $last_ts==0 then null else {ts:$last_ts, pr:(if $last_pr=="-" then null else $last_pr end), filed:$last_filed, outcome:$last_outcome} end),
+    after_release:(if $ar_ts==0 then null else {ts:$ar_ts, outcome:$ar_outcome} end),
+    report:(if $report=="" then null else $report end)}')
+
 read -r rb_budget rb_load rb_cores rb_mem 2>/dev/null <"$STATE_DIR/resource-budget" || { rb_budget=0; rb_load=0; rb_cores=0; rb_mem=0; }
 disk_free_mb=$(df -Pm "$ISSUE_PILOT_HOME" 2>/dev/null | awk 'NR==2 {print $4}' || echo 0)
 resources=$(jq -n --argjson budget "${rb_budget:-0}" --arg load "${rb_load:-0}" \
@@ -428,9 +462,9 @@ join_json "${acc_rows[@]}" | jq \
   --argjson claimed "$claimed" \
   --argjson refill "$refill" --argjson throughput "$throughput" --argjson promotion "$promotion" \
   --argjson announce "$announce" --argjson claude_roles "$claude_roles" --argjson spend "$spend" --argjson clis "$clis" --argjson codex_models "$codex_models" --argjson claude_aliases "$claude_aliases" --argjson claude_accounts "$claude_accounts" \
-  --argjson scanners "$(join_json "${scan_rows[@]}")" --argjson campaign "$campaign" \
+  --argjson scanners "$(join_json "${scan_rows[@]}")" --argjson campaign "$campaign" --argjson quality "$quality" \
   --argjson prs "$(jq '[.[:8][] | {number,title,url,createdAt}]' <<<"$all_prs")" \
   '{generated_at:$gen, dispatch:$dispatch, paused:$paused, accounts:., lanes:$lanes, workers:$workers,
     resources:$resources, refill:$refill, throughput:$throughput, promotion:$promotion,
-    announce:$announce, claude_roles:$claude_roles, spend:$spend, clis:$clis, codex_models:$codex_models, claude_aliases:$claude_aliases, claude_accounts:$claude_accounts, scanners:$scanners, campaign:$campaign, claimed:$claimed, recent_prs:$prs}' \
+    announce:$announce, claude_roles:$claude_roles, spend:$spend, clis:$clis, codex_models:$codex_models, claude_aliases:$claude_aliases, claude_accounts:$claude_accounts, scanners:$scanners, campaign:$campaign, quality:$quality, claimed:$claimed, recent_prs:$prs}' \
   >web/status.json.tmp && mv web/status.json.tmp web/status.json

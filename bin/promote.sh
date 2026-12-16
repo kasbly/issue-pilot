@@ -139,5 +139,9 @@ echo "$(date +%s) $outcome" >"$STATE_DIR/promotion-last"
 if [ "$outcome" = "succeeded" ] && [ "${ANNOUNCE_ENABLED:-false}" = "true" ] && [ "${ANNOUNCE_SCHEDULE:-release}" != "weekly" ]; then
   ANNOUNCE_FROM="$prod_before" bash "$PKG_DIR/bin/announce.sh" || log "announce failed (details: state/announce.log)"
 fi
+# content a release carries may need a step of its own once live (quality.sh after-release)
+if [ "$outcome" = "succeeded" ] && [ -n "${QUALITY_AFTER_RELEASE_CMD:-}" ]; then
+  bash "$PKG_DIR/bin/quality.sh" after-release || true
+fi
 log "promotion $outcome after $(( ($(date +%s) - start) / 60 ))m (details: state/promotion.log)"
 [ -n "${NOTIFY_CMD:-}" ] && { MSG="issue-pilot: promotion $outcome" bash -c "$NOTIFY_CMD" || true; }

@@ -19,6 +19,7 @@ Actions (POST /api/action, JSON body {"action": ..., ...}):
   setting          {key, value}    guarded conf edit (thresholds, batch, fallback)
   campaign_set     {goal}   start a new campaign
   campaign_pause / campaign_resume / campaign_done
+  quality_now               run the daily quality pass now (quality.sh --now)
 """
 import json, os, re, subprocess, sys
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
@@ -76,6 +77,7 @@ SETTINGS = {
     "REFILL_THRESHOLD": (0, 200),
     "BATCH_SIZE": (1, 50),
     "PR_WIP_LIMIT": (1, 200),
+    "QUALITY_HOUR": (0, 23),
 }
 
 
@@ -150,6 +152,42 @@ def scanner_prompt(name):
             "model": model, "effort": effort, "template": template, "sent": sent}
 
 
+def quality_prompt():
+    """The daily quality pass: its prompt template, the copy last sent, and the repo's
+    pipeline document it follows (read-only)."""
+    conf = open(CONF).read()
+
+    def confval(key, default=""):
+        mm = re.search(r'^%s="?([^"\n]*)"?$' % key, conf, flags=re.M)
+        return mm.group(1) if mm else default
+
+    def read(rel):
+        path = rel if os.path.isabs(rel) else os.path.join(HOME, rel)
+        if not os.path.isfile(path):
+            path = os.path.join(PKG, rel)
+        return open(path, errors="replace").read()[:120000] if os.path.isfile(path) else None
+
+    main, extra = confval("QUALITY_PROMPT_FILE", "examples/quality.md"), confval("QUALITY_PROMPT_EXTRA")
+    parts = [t for t in (read(main), read(extra) if extra else None) if t]
+    sent = None
+    sp = state_path("prompts", "quality.sent.md")
+    if os.path.isfile(sp):
+        sent = open(sp, errors="replace").read()[:120000]
+    doc, doc_name = None, confval("QUALITY_PIPELINE_DOC")
+    if doc_name:
+        base = confval("BASE_BRANCH", "main")
+        repo = confval("REPO_DIR", os.path.join(HOME, "repo"))
+        r = subprocess.run(["git", "-C", repo, "show", "origin/%s:%s" % (base, doc_name)],
+                           capture_output=True, text=True, timeout=20)
+        if r.returncode == 0:
+            doc = r.stdout[:200000]
+            doc_name = "%s (origin/%s)" % (doc_name, base)
+    return {"name": "quality", "file": " + ".join(os.path.basename(f) for f in (main, extra) if f),
+            "model": confval("QUALITY_MODEL") or None, "effort": confval("QUALITY_EFFORT") or None,
+            "template": "\n\n".join(parts) if parts else None, "sent": sent,
+            "doc": doc, "doc_name": doc_name or None}
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=os.path.join(HOME, "web"), **kw)
@@ -168,7 +206,13 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/api/prompt"):
             from urllib.parse import parse_qs, urlparse
-            name = (parse_qs(urlparse(self.path).query).get("name") or [""])[0]
+            q = parse_qs(urlparse(self.path).query)
+            if (q.get("loop") or [""])[0] == "quality":
+                try:
+                    return self._reply(200, quality_prompt())
+                except Exception as e:  # noqa: BLE001
+                    return self._reply(500, {"error": str(e)})
+            name = (q.get("name") or [""])[0]
             if not NAME_RE.match(name):
                 return self._reply(400, {"error": "bad scanner name"})
             try:
@@ -313,7 +357,11 @@ class Handler(SimpleHTTPRequestHandler):
                     conf_set(key, value, quote=True)
                 elif key == "SCANNER_FALLBACK2_EFFORT" and value in EFFORTS:
                     conf_set(key, value, quote=True)
-                elif key == "SCANNER_FALLBACK_ENABLED" and value in ("true", "false"):
+                elif key == "QUALITY_MODEL" and MODEL_RE.match(value):
+                    conf_set(key, value, quote=True)
+                elif key == "QUALITY_EFFORT" and value in EFFORTS:
+                    conf_set(key, value, quote=True)
+                elif key in ("SCANNER_FALLBACK_ENABLED", "QUALITY_ENABLED") and value in ("true", "false"):
                     conf_set(key, value)
                 else:
                     return self._reply(400, {"error": "unknown or invalid setting"})
@@ -324,6 +372,12 @@ class Handler(SimpleHTTPRequestHandler):
                 # the enabled gate (promote.sh --now); its flock makes a click
                 # during a running promotion a safe no-op
                 kick("promote.sh", logfile="promote-manual.log", args=("--now",))
+                refresh_status()
+                return self._reply(200, {"ok": True})
+            if action == "quality_now":
+                # past the enabled gate and today's slot; its flock makes a click
+                # during a running pass a safe no-op
+                kick("quality.sh", logfile="quality-manual.log", args=("--now",))
                 refresh_status()
                 return self._reply(200, {"ok": True})
             if action == "claude_role_toggle":

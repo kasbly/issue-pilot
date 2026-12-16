@@ -133,4 +133,24 @@ make_conf always "" 3
 ) || exit 1
 echo "ok   weekly release-note slot"
 
+# daily quality slot (lib.sh quality_due / quality_next), relative to "now" in UTC
+make_conf always "" 3
+( . bin/lib.sh
+  QUALITY_TZ=UTC; hour=$((10#$(TZ=UTC date +%H))); mkdir -p "$STATE_DIR/quality"
+  rm -f "$STATE_DIR/quality/day"; QUALITY_HOUR=0
+  quality_due || { echo "FAIL daily: slot passed, nothing run today — should be due"; exit 1; }
+  TZ=UTC date +%F >"$STATE_DIR/quality/day"
+  ! quality_due || { echo "FAIL daily: already run today — should not be due"; exit 1; }
+  echo 2000-01-01 >"$STATE_DIR/quality/day"
+  quality_due || { echo "FAIL daily: last run on another day — should be due"; exit 1; }
+  if [ "$hour" -lt 23 ]; then QUALITY_HOUR=$((hour + 1))
+    ! quality_due || { echo "FAIL daily: slot later today — should not be due yet"; exit 1; }; fi
+  if date -d now >/dev/null 2>&1; then   # GNU date only (the server)
+    QUALITY_HOUR=0; TZ=UTC date +%F >"$STATE_DIR/quality/day"
+    n=$(quality_next); [ "$n" -gt "$(date +%s)" ] && [ "$n" -le $(( $(date +%s) + 86400 )) ] \
+      || { echo "FAIL daily: after today's pass, next should be within a day"; exit 1; }
+  fi
+) || exit 1
+echo "ok   daily quality slot"
+
 echo "all checks passed"

@@ -1,0 +1,12 @@
+[Unit]
+Description=issue-pilot: daily AI-reply quality pass
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=ISSUE_PILOT_HOME=/opt/issue-pilot
+ExecStart=/usr/bin/env bash /opt/issue-pilot/bin/quality.sh tick
+# a pass runs tests against a live model and takes hours; the next day's tick waits
+# for it (flock), so a long pass delays tomorrow's instead of overlapping it
+TimeoutStartSec=20h
