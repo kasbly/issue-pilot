@@ -153,4 +153,15 @@ make_conf always "" 3
 ) || exit 1
 echo "ok   daily quality slot"
 
+# cost-log: a command naming several engines is attributed by the model, not the first name
+mkdir -p "$tmp/codex/sessions/2026/12/17"
+echo '{"payload":{"info":{"total_token_usage":{"input_tokens":100,"cached_input_tokens":40,"output_tokens":7}}}}' \
+  >"$tmp/codex/sessions/2026/12/17/rollout.jsonl"
+rm -f "$tmp/state/costs.jsonl"
+HOME="$tmp" CODEX_HOME="$tmp/codex" bash bin/cost-log.sh quality t "$(( $(date +%s) - 5 ))" \
+  'case m in grok-*) grok ;; gpt-*) codex exec ;; *) claude -p ;; esac' gpt-x
+grep -q '"engine":"codex".*"in":60,"cached":40,"out":7' "$tmp/state/costs.jsonl" 2>/dev/null \
+  || { echo "FAIL cost-log: multi-engine command not attributed to codex"; exit 1; }
+echo "ok   cost-log picks the engine from the model"
+
 echo "all checks passed"

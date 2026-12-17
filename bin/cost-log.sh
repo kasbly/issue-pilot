@@ -16,14 +16,20 @@ kind="${1:?}" detail="${2:-}" start="${3:?}" cmd="${4:-}" model="${5:-}"
 end=$(date +%s)
 [ "$start" -gt 0 ] 2>/dev/null && [ "$end" -ge "$start" ] || exit 0
 
-engine="" home=""
-case "$cmd" in
-  *grok*)  engine=grok;  home="$HOME/.grok" ;;
-  *codex*) engine=codex; home="${CODEX_HOME:-$HOME/.codex}"
-           h=$(grep -o "CODEX_HOME=[^ ]*" <<<"$cmd" | head -1 | cut -d= -f2 || true); [ -n "$h" ] && home="$h" || true ;;
-  *claude*) engine=claude; home="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-           h=$(grep -o "CLAUDE_CONFIG_DIR=[^ ]*" <<<"$cmd" | head -1 | cut -d= -f2 || true); [ -n "$h" ] && home="$h" || true ;;
-  *) exit 0 ;;
+# The model name decides first: a command that switches on the model (QUALITY_CMD names
+# grok, codex and claude) would otherwise always sniff as whichever engine it names first.
+case "$model" in
+  grok-*) engine=grok ;;
+  gpt-*|o[0-9]*) engine=codex ;;
+  claude-*|sonnet*|opus*|haiku*|fable*) engine=claude ;;
+  *) case "$cmd" in *grok*) engine=grok ;; *codex*) engine=codex ;; *claude*) engine=claude ;; *) exit 0 ;; esac ;;
+esac
+case "$engine" in
+  grok)  home="$HOME/.grok" ;;
+  codex) home="${CODEX_HOME:-$HOME/.codex}"
+         h=$(grep -o "CODEX_HOME=[^ ]*" <<<"$cmd" | head -1 | cut -d= -f2 || true); [ -n "$h" ] && home="$h" || true ;;
+  claude) home="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+         h=$(grep -o "CLAUDE_CONFIG_DIR=[^ ]*" <<<"$cmd" | head -1 | cut -d= -f2 || true); [ -n "$h" ] && home="$h" || true ;;
 esac
 
 python3 - "$engine" "$home" "$start" "$end" "$kind" "$detail" "$model" "$STATE_DIR/costs.jsonl" <<'PY' || true
