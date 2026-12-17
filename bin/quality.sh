@@ -8,6 +8,10 @@
 #   quality.sh tick            timer entrypoint: run today's pass if its slot passed
 #   quality.sh --now           run a pass now (panel "Run now"), past the gates
 #   quality.sh after-release   after a verified promotion: QUALITY_AFTER_RELEASE_CMD
+#   quality.sh --read          one reading round: judge the next batch of the backlog,
+#                              change nothing, append real problems to findings.md
+#   quality.sh --catch-up [N]  reading rounds back to back until one reports nothing
+#                              left (at most N, QUALITY_CATCHUP_MAX, default 8)
 . "$(dirname "$0")/lib.sh"
 cd "$ISSUE_PILOT_HOME"
 QDIR="$STATE_DIR/quality"
@@ -25,11 +29,35 @@ if [ "${1:-tick}" = "after-release" ]; then
   exit 0
 fi
 
+if [ "${1:-}" = "--catch-up" ]; then
+  # stops early for the daily pass, so a long catch-up never holds its slot
+  max="${2:-${QUALITY_CATCHUP_MAX:-8}}"
+  log "quality catch-up: up to $max reading rounds"
+  for round in $(seq 1 "$max"); do
+    quality_due && { log "quality catch-up: the daily pass is due — stopping"; break; }
+    bash "$PKG_DIR/bin/quality.sh" --read
+    r=$(cut -d' ' -f2- "$QDIR/read-last" 2>/dev/null)
+    case "$r" in
+      "finished, nothing left") log "quality catch-up: done after $round rounds"; break ;;
+      finished) ;;
+      *) log "quality catch-up: round $round ended '$r' — stopping"; break ;;
+    esac
+  done
+  [ -n "${NOTIFY_CMD:-}" ] && { MSG="issue-pilot: quality catch-up stopped after round $round — ${r:-no round ran}" bash -c "$NOTIFY_CMD" || true; }
+  exit 0
+fi
+mode=pass
+[ "${1:-}" = "--read" ] && mode=read
+
 exec 9>"$QDIR/run.lock"
-flock -n 9 || { log "quality pass already running — skipping"; exit 0; }
+if ! flock -n 9; then
+  log "quality pass already running — skipping"
+  [ "$mode" = read ] && echo "$(date +%s) busy" >"$QDIR/read-last"
+  exit 0
+fi
 
 today=$(quality_date +%F)
-if [ "${1:-tick}" != "--now" ]; then
+if [ "${1:-tick}" != "--now" ] && [ "$mode" = pass ]; then
   paused && { log "system paused — quality pass skipped"; exit 0; }
   [ "${QUALITY_ENABLED:-false}" = "true" ] || exit 0
   quality_due || exit 0
@@ -43,19 +71,21 @@ if [ "$uses_claude" = "true" ] && ! pick_claude_account; then
   log "quality pass deferred — the next hourly check retries"
   exit 0
 fi
-echo "$today" >"$QDIR/day"   # claimed: a failed pass waits for tomorrow or "Run now"
+[ "$mode" = pass ] && echo "$today" >"$QDIR/day"   # claimed: a failed pass waits for tomorrow or "Run now"
 
-log "quality pass starting"
+log "quality $mode starting"
 touch "$QDIR/active"
 # also on a stop or timeout: a stale marker reads as "running" to anything that waits on it
 trap 'rm -f "$QDIR/active"' EXIT
 trap 'exit 143' TERM INT
 start=$(date +%s)
 start_iso=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-report="$QDIR/report-$today.md"
+branch="quality/$today" report="$QDIR/report-$today.md"
+# a reading round's branch is only its worktree's: never pushed
+[ "$mode" = read ] && { branch="quality/$today-read-$(date +%H%M)"; report="$QDIR/report-${branch#quality/}.md"; }
 export GH_REPO READY_LABEL BASE_BRANCH="${BASE_BRANCH:-main}" \
-  REPO_DIR="${REPO_DIR:-$ISSUE_PILOT_HOME/repo}" \
-  QUALITY_LABEL="${QUALITY_LABEL:-quality/needs-you}" QUALITY_BRANCH="quality/$today" \
+  REPO_DIR="${REPO_DIR:-$ISSUE_PILOT_HOME/repo}" QUALITY_FINDINGS="$QDIR/findings.md" \
+  QUALITY_LABEL="${QUALITY_LABEL:-quality/needs-you}" QUALITY_BRANCH="$branch" \
   QUALITY_PIPELINE_DOC="${QUALITY_PIPELINE_DOC:-}" QUALITY_REPORT="$report" \
   QUALITY_MODEL="${QUALITY_MODEL:-}" QUALITY_EFFORT="${QUALITY_EFFORT:-}"
 # render the prompt here, once: the CMD sends "$QUALITY_PROMPT", and the panel shows
@@ -64,14 +94,27 @@ export GH_REPO READY_LABEL BASE_BRANCH="${BASE_BRANCH:-main}" \
 git -C "$REPO_DIR" fetch -q origin "$BASE_BRANCH" 2>/dev/null || log "quality: could not fetch origin/$BASE_BRANCH"
 QUALITY_PROMPT="$(envsubst <"${QUALITY_PROMPT_FILE:-examples/quality.md}")"
 [ -n "${QUALITY_PROMPT_EXTRA:-}" ] && [ -f "$QUALITY_PROMPT_EXTRA" ] && QUALITY_PROMPT+=$'\n\n'"$(cat "$QUALITY_PROMPT_EXTRA")"
+# last, so it overrides where the work lands in both texts above
+[ "$mode" = read ] && QUALITY_PROMPT+=$'\n\n'"$(envsubst <"${QUALITY_READ_PROMPT_FILE:-examples/quality-read.md}")"
 export QUALITY_PROMPT
 mkdir -p "$STATE_DIR/prompts"
+sent="$STATE_DIR/prompts/quality.sent.md"; [ "$mode" = read ] && sent="$STATE_DIR/prompts/quality-read.sent.md"
 { printf '<!-- sent %s · %s · %s -->\n' "$start_iso" "${QUALITY_MODEL:-model from QUALITY_CMD}" \
     "${QUALITY_PROMPT_FILE:-examples/quality.md}${QUALITY_PROMPT_EXTRA:+ + $QUALITY_PROMPT_EXTRA}"
-  printf '%s\n' "$QUALITY_PROMPT"; } >"$STATE_DIR/prompts/quality.sent.md"
+  printf '%s\n' "$QUALITY_PROMPT"; } >"$sent"
 outcome=finished
 bash -c "$QUALITY_CMD" >>"$QDIR/quality.log" 2>&1 || outcome="agent exited non-zero"
-bash "$PKG_DIR/bin/cost-log.sh" quality "$today" "$start" "$QUALITY_CMD" "${QUALITY_MODEL:-}" || true
+bash "$PKG_DIR/bin/cost-log.sh" quality "${branch#quality/}" "$start" "$QUALITY_CMD" "${QUALITY_MODEL:-}" || true
+
+if [ "$mode" = read ]; then
+  if [ ! -s "$report" ]; then outcome="$outcome, no report"
+  elif [ "$outcome" = finished ] && [ "$(grep -v '^[[:space:]]*$' "$report" | tail -1)" = "NOTHING LEFT" ]; then
+    outcome="finished, nothing left"
+  fi
+  echo "$(date +%s) $outcome" >"$QDIR/read-last"
+  log "quality read $outcome after $(( ($(date +%s) - start) / 60 ))m — $(basename "$report")"
+  exit 0
+fi
 
 # only verified state counts: the PR this pass opened, and the issues it filed
 pr=$(gh pr list -R "$GH_REPO" --state all --head "quality/$today" --json url,createdAt \

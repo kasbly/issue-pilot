@@ -23,3 +23,7 @@ WHERE THE WORK LANDS:
 5. Write the report (what came in, the verdicts, what was fixed and proven, the PR
    URL, the issues filed) to `$QUALITY_REPORT` as markdown before you finish.
 6. Remove your worktree when done.
+
+READING ROUNDS between daily passes may have left real problems in
+`$QUALITY_FINDINGS`. If that file exists, its entries are your first candidates (still
+within the budget); remove each one you handled from the file.
