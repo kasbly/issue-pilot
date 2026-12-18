@@ -34,6 +34,9 @@ a{color:var(--accent);text-decoration:none} a:hover{text-decoration:underline}
 .brand{font-weight:700;font-size:15px;letter-spacing:.4px;padding:0 12px 18px;display:flex;align-items:center;gap:9px}
 .brand svg{color:var(--accent)}
 .rail-item{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;cursor:pointer;border:1px solid transparent;background:none;width:100%;text-align:left;color:var(--fg);font:inherit}
+.rail-row{display:flex;align-items:center;gap:8px;padding-right:4px}
+.rail-row .rail-item{flex:1;min-width:0}
+.rail-row .gap{width:30px;flex:none}
 .rail-item:hover{background:rgba(255,255,255,.03)}
 .rail-item.sel{background:var(--card);border-color:var(--line)}
 .rail-item .nm{flex:1;font-size:14px}
@@ -64,7 +67,7 @@ body.paused .dot{background:var(--dim)!important;box-shadow:none!important}
 .headline{font-size:22px;font-weight:600;line-height:1.65;max-width:720px}
 .now{margin-top:14px;font-size:13.5px;color:var(--dim);display:flex;align-items:center;gap:8px}
 .now .pulse{width:7px;height:7px;border-radius:50%;background:var(--accent);animation:pu 1.6s infinite;flex:none}
-body.paused .now .pulse{background:var(--dim);animation:none}
+body.paused .now .pulse,.pane.off .now .pulse{background:var(--dim)!important;animation:none}
 @keyframes pu{0%,100%{opacity:1}50%{opacity:.3}}
 .status-line{margin-top:8px;font-size:12.5px;color:var(--dim);font-family:"JetBrains Mono",ui-monospace,monospace;max-width:720px}
 .status-line .warn{color:var(--warn)}
@@ -324,6 +327,22 @@ function previewBox(text) {
   return `<div class="preview"><h4><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3"/><circle cx="8" cy="8" r="2.4"/></svg>Effect preview</h4><p>${text}</p></div>`;
 }
 
+/* ---------- feature switches ---------- */
+const FEATURES = {
+  scanner:  ["Scanner", "no new scans — a running one finishes, Run now still works", "scans again when the queue is low"],
+  workers:  ["Workers", "running batches stop, no new ones start", "batches start within a minute"],
+  release:  ["Release", "no automatic releases — a running one finishes, Promote now still works", "releases again at the commit threshold"],
+  campaign: ["Campaign", "no more gap checks", "gap checks continue"],
+  quality:  ["Quality", "no daily pass — a running one finishes, Run now still works", "runs daily at the set hour"],
+  tenant:   ["Tenant note", "nothing is posted automatically", "a note missed this week is posted at the next hourly check"],
+};
+const isOff = id => (S.features || {})[id] === false;
+function featSwitch(id) {
+  const on = (S.features || {})[id];
+  if (on == null) return "";   // no campaign to pause, or a status file from before this switch
+  return `<button class="switch sm ok${on ? " on" : ""}" role="switch" aria-checked="${on}" data-act="feature" data-id="${id}" aria-label="${FEATURES[id][0]}" title="${on ? "On — click to pause" : "Off — click to turn on"}"></button>`;
+}
+
 /* ---------- rail ---------- */
 function railData() {
   const r = S.refill || {}, promo = S.promotion || {}, camp = S.campaign || {}, ann = S.announce || {}, q = S.quality || {};
@@ -334,16 +353,16 @@ function railData() {
     return a.used_pct > exp;
   }).length;
   return [
-    { id:"scanner", nm:"Scanner", dot: S.paused ? "" : "run",
+    { id:"scanner", nm:"Scanner", dot: "run",
       st: r.next_run ? "in " + fmtDur(r.next_run - NOW) : (r.last ? r.last.action : "–") },
     { id:"workers", nm:"Workers", dot: live > 0 ? "run" : "", st: `${live} active` },
     { id:"release", nm:"Release", dot: promo.active ? "gold" : "",
       st: promo.active ? "promoting" : `${promo.waiting ?? "–"}/${promo.threshold ?? "–"}` },
     { id:"campaign", nm:"Campaign", dot: camp.status === "active" ? "run" : "", st: camp.status || "none" },
     { id:"quality", nm:"Quality", dot: q.active ? "run" : q.needs_you > 0 ? "warn" : "",
-      st: q.active ? "running" : !q.enabled ? "off" : q.next ? "in " + fmtDur(q.next - NOW) : "–" },
+      st: q.active ? "running" : q.next ? "in " + fmtDur(q.next - NOW) : "–" },
     { id:"tenant", nm:"Tenant note", dot: ann.pending ? "warn" : "",
-      st: !ann.enabled ? "off" : ann.pending ? "retry pending" : "idle" },
+      st: ann.pending ? "retry pending" : "idle" },
     { id:"spend", nm:"Spend",
       icon:'<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M1.5 14h13"/><path d="M3.5 14v-4.2M7 14V6.2M10.5 14V8M14 14V3.5"/></svg>',
       st: (S.spend || {}).today_tok > 0 ? fmt(S.spend.today_tok) + " today" : "–" },
@@ -355,10 +374,10 @@ function renderRail() {
   $("#rail").innerHTML = `
     <div class="brand"><svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#0e1420" stroke="#24304a"/><path d="M16 5 L26 25 L16 20 L6 25 Z" fill="#3ec98e"/><circle cx="16" cy="20" r="2.3" fill="#d4a843"/></svg> issue-pilot</div>
     ${railData().map(m => `
-    <button class="rail-item${UI.view === m.id ? " sel" : ""}" data-view="${m.id}">
-      ${m.icon ? `<span style="display:flex;color:var(--gold)">${m.icon}</span>` : `<span class="dot ${m.dot}"></span>`}<span class="nm">${m.nm}</span>
-      <span class="st">${S.paused && m.id !== "spend" ? "paused" : esc(m.st)}</span>
-    </button>`).join("")}
+    <div class="rail-row"><button class="rail-item${UI.view === m.id ? " sel" : ""}" data-view="${m.id}">
+      ${m.icon ? `<span style="display:flex;color:var(--gold)">${m.icon}</span>` : `<span class="dot ${isOff(m.id) ? "" : m.dot}"></span>`}<span class="nm">${m.nm}</span>
+      <span class="st">${S.paused && m.id !== "spend" ? "paused" : isOff(m.id) ? "off" : esc(m.st)}</span>
+    </button>${featSwitch(m.id) || `<span class="gap"></span>`}</div>`).join("")}
     <button class="rail-item needs${UI.view === "needs" ? " sel" : ""}" data-view="needs">
       <span style="color:var(--warn);display:flex"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 1.8L15 13.8H1L8 1.8z"/><path d="M8 6.5v3.2"/></svg></span>
       <span class="nm">Needs you</span><span class="st">${blocked ?? "–"} blocked</span>
@@ -374,8 +393,8 @@ function scannerPane() {
   const r = S.refill || {}, sc = S.scanners || [];
   const enabled = sc.filter(x => x.enabled);
   const next = sc.find(x => x.queued_next && x.enabled) || enabled[0];
-  const preview = next
-    ? `Next <em>${esc(next.name)}</em> scan: ${esc(mlabel(next.model) ?? "–")}${next.effort ? ` (${esc(next.effort)})` : ""}, billed to ${billFam(next.model || "")}; runs when the queue drops under ${r.threshold ?? "–"} ready issues (now ${r.ready ?? "–"}).`
+  const preview = isOff("scanner") ? "The scanner is off — no new issues are found until you turn it back on. Run now still works."
+    : next ? `Next <em>${esc(next.name)}</em> scan: ${esc(mlabel(next.model) ?? "–")}${next.effort ? ` (${esc(next.effort)})` : ""}, billed to ${billFam(next.model || "")}; runs when the queue drops under ${r.threshold ?? "–"} ready issues (now ${r.ready ?? "–"}).`
     : "No scanner enabled — the queue will not refill.";
   const rows = sc.map(x => `
     <div class="row${x.enabled ? "" : " off"}" title="${escA(x.desc || "")}">
@@ -404,7 +423,7 @@ function scannerPane() {
   return `
     <div class="crumb">Scanner · issue finder</div>
     <div class="headline">Rotating through ${enabled.length} scan dimension${enabled.length === 1 ? "" : "s"}${next ? `, next up <span class="chip gold" style="cursor:default;border-bottom:none">${esc(next.name)}</span>` : ""} · scans when the queue drops under ${chip(r.threshold, "refillThresh", { k:"setting", key:"REFILL_THRESHOLD" })} ready issues.</div>
-    <div class="now"><span class="pulse"></span>Right now: ${S.paused ? "paused by you"
+    <div class="now"><span class="pulse"></span>Right now: ${S.paused ? "paused by you" : isOff("scanner") ? "off"
       : r.ready != null && r.threshold != null
         ? (r.ready < r.threshold ? `queue low — ${r.ready} ready of ${r.threshold} wanted, refill eligible`
                                  : `waiting for the queue to drop (${r.ready} ready of ${r.threshold} wanted)`)
@@ -454,7 +473,7 @@ function workersPane() {
   return `
     <div class="crumb">Workers · issue lanes</div>
     <div class="headline">Working the issue queue in priority order — each worker takes ${chip(r.batch_size, "batch", { k:"setting", key:"BATCH_SIZE" })} issues per batch.</div>
-    <div class="now"><span class="pulse"></span>Right now: ${S.paused ? "paused by you" : live > 0 ? `${live} agent session${live === 1 ? "" : "s"} running` : "idle — no live workers"}</div>
+    <div class="now"><span class="pulse"></span>Right now: ${S.paused ? "paused by you" : isOff("workers") ? (live > 0 ? `off — stopping ${live} agent session${live === 1 ? "" : "s"}` : "off — no batches start") : live > 0 ? `${live} agent session${live === 1 ? "" : "s"} running` : "idle — no live workers"}</div>
     <button class="disc${UI.procsOpen ? " open" : ""}" data-act="toggleProcs"><span class="car">▸</span>${w.length} live process${w.length === 1 ? "" : "es"}</button>
     ${procs}
     <div class="today"><span><b>${t.merged_today ?? "–"}</b>PRs merged today</span><span><b>${t.merged_yesterday ?? "–"}</b>yesterday</span><span><b>${r.open_issues ?? "–"}</b>issues open</span></div>
@@ -472,14 +491,14 @@ function releasePane() {
   const p = S.promotion || {}, t = S.throughput || {};
   const pct = p.threshold ? Math.min(100, 100 * (p.waiting || 0) / p.threshold) : 0;
   const rate = (t.merged_today && p.threshold) ? t.merged_today / p.threshold : null;
-  const preview = rate != null
+  const preview = isOff("release") ? "Automatic releases are off — commits keep collecting on the base branch." : rate != null
     ? `At today's merge rate (~${t.merged_today}/day) you'd release ~<em>${(Math.round(rate*10)/10)}×</em> per day. ${p.waiting >= p.threshold ? "Threshold reached — the next hourly check promotes." : `${p.threshold - (p.waiting||0)} more commits until the next automatic run.`}`
     : `No merges recorded today — release cadence unknown.`;
   const confirming = UI.confirmAct === "promote";
   return `
     <div class="crumb">Release · production promotion</div>
-    <div class="headline">Release to production after ${chip(p.threshold, "promoteAfter", { k:"setting", key:"PROMOTE_AFTER_COMMITS" })} new commits — ${p.waiting ?? "–"} waiting · using ${chip(p.model, "model", { k:"setting", key:"PROMOTE_MODEL", engine:p.engine })} (${chip(p.effort, "effort", { k:"setting", key:"PROMOTE_EFFORT", engine:p.engine || famEngine(p.model) })})${p.enabled === false ? ` <span class="tag">auto off — manual only</span>` : ""}.</div>
-    <div class="now"><span class="pulse" style="background:${p.active ? "var(--gold)" : "var(--accent)"}"></span>Right now: ${S.paused ? "paused by you" : p.active ? `PROMOTING — dev → staging → main${p.since ? ` · since ${new Date(p.since*1000).toLocaleTimeString([], {hour:"numeric", minute:"2-digit"})} (${fmtDur(NOW - p.since)}) — the Promote button returns when this round closes` : ""}` : p.waiting >= p.threshold ? "threshold reached — next hourly check promotes" : "armed, counting commits"}${tokBadge(lastRunOf("promotion"))}</div>
+    <div class="headline">Release to production after ${chip(p.threshold, "promoteAfter", { k:"setting", key:"PROMOTE_AFTER_COMMITS" })} new commits — ${p.waiting ?? "–"} waiting · using ${chip(p.model, "model", { k:"setting", key:"PROMOTE_MODEL", engine:p.engine })} (${chip(p.effort, "effort", { k:"setting", key:"PROMOTE_EFFORT", engine:p.engine || famEngine(p.model) })})${p.enabled === false ? ` <span class="tag">off — manual only</span>` : ""}.</div>
+    <div class="now"><span class="pulse" style="background:${p.active ? "var(--gold)" : "var(--accent)"}"></span>Right now: ${S.paused ? "paused by you" : p.active ? `PROMOTING — dev → staging → main${p.since ? ` · since ${new Date(p.since*1000).toLocaleTimeString([], {hour:"numeric", minute:"2-digit"})} (${fmtDur(NOW - p.since)}) — the Promote button returns when this round closes` : ""}` : isOff("release") ? "off — nothing releases until you turn it on or click Promote now" : p.waiting >= p.threshold ? "threshold reached — next hourly check promotes" : "armed, counting commits"}${tokBadge(lastRunOf("promotion"))}</div>
     <div class="status-line">${p.last ? `last release: <span class="${p.last.outcome === "succeeded" ? "ok" : "warn"}">${esc(p.last.outcome)}</span> · ${ago(p.last.ts)}` : "no release recorded yet"}</div>
     <div class="bar wide"><i style="width:${pct}%;background:${p.active ? "var(--gold)" : "var(--accent)"}"></i></div>
     ${previewBox(preview)}
@@ -533,7 +552,6 @@ function campaignPane() {
       ${UI.assessOpen ? `<div class="tg-card" style="margin-top:10px"><pre dir="auto">${esc(c.assessment)}</pre></div>` : ""}</div>`
       : `<div class="status-line">no assessment yet — first gap analysis pending</div>`}
     <div class="section" style="display:flex;gap:10px;flex-wrap:wrap">
-      <button class="btn" data-act="pauseCampaign" data-paused="${paused ? 1 : ""}">${paused ? "Resume campaign" : "Pause campaign"}</button>
       <button class="btn danger" data-act="doneCampaign">Mark done</button>
     </div>
     <div class="section">${form}</div>
@@ -555,7 +573,6 @@ function qualityPane() {
     <div class="status-line">${q.needs_you ?? "–"} open issue${q.needs_you === 1 ? "" : "s"} waiting for a decision${q.after_release ? ` · last after-release step: <span class="${q.after_release.outcome === "ok" ? "ok" : "warn"}">${esc(q.after_release.outcome)}</span> ${ago(q.after_release.ts)}` : ""}</div>
     ${previewBox(preview)}
     <div class="section" style="display:flex;gap:10px;flex-wrap:wrap">
-      <button class="btn" data-act="qualityToggle">${q.enabled ? "Turn the daily pass off" : "Turn the daily pass on"}</button>
       <button class="btn" data-act="viewQualityPrompt">View prompt</button>
       ${q.active ? "" : `<button class="btn warn${confirming ? " confirm" : ""}" data-act="qualityNow">${confirming ? "Click again to start a pass now (uses model quota)" : "Run now"}</button>`}
     </div>
@@ -572,7 +589,7 @@ function tenantPane() {
     <div class="headline">${!a.enabled ? "Release notes are disabled."
       : weekly ? `Every ${DAYS[a.weekday] || "week"} at ${hour12(a.hour)}${a.tz ? ` (${esc(a.tz)})` : ""}, post one summary to the tenants' Telegram of everything shipped that week · skips a week with nothing user-visible.`
       : "After each release, post a short summary to the tenants' Telegram · skips internal-only releases."}</div>
-    <div class="now"><span class="pulse" style="${a.pending ? "background:var(--warn)" : "background:var(--dim);animation:none"}"></span>Right now: ${a.pending ? "retry pending — next hourly tick" : a.last ? `idle — last ${esc(a.last.outcome)} ${ago(a.last.ts)}` : "idle — nothing posted yet"}${weekly && a.next_ts ? ` · next note ${a.next_ts <= NOW ? "on the next hourly check" : new Date(a.next_ts*1000).toLocaleString([], {weekday:"short", month:"short", day:"numeric", hour:"numeric", minute:"2-digit", hour12:true})}` : ""}${tokBadge(lastRunOf("note"))}</div>
+    <div class="now"><span class="pulse" style="${a.pending ? "background:var(--warn)" : "background:var(--dim);animation:none"}"></span>Right now: ${S.paused ? "paused by you" : !a.enabled ? "off" : a.pending ? "retry pending — next hourly tick" : a.last ? `idle — last ${esc(a.last.outcome)} ${ago(a.last.ts)}` : "idle — nothing posted yet"}${weekly && a.enabled && !S.paused && a.next_ts ? ` · next note ${a.next_ts <= NOW ? "on the next hourly check" : new Date(a.next_ts*1000).toLocaleString([], {weekday:"short", month:"short", day:"numeric", hour:"numeric", minute:"2-digit", hour12:true})}` : ""}${tokBadge(lastRunOf("note"))}</div>
     ${previewBox(a.last ? `Last note ${esc(a.last.outcome)} ${ago(a.last.ts)} covering <em>${a.last.commits ?? "–"}</em> changes. ${weekly ? "The next weekly note, or posting now, sends" : "Posting now sends"} everything shipped since then.` : "Nothing posted yet — the first note covers everything shipped so far.")}
     <div class="section">${announceBlock()}</div>`;
 }
@@ -806,6 +823,7 @@ function render() {
       <button class="x" data-act="dismissBanner" aria-label="Dismiss">×</button>
     </div>` : "";
   renderRail();
+  $("#pane").classList.toggle("off", isOff(UI.view));
   $("#pane").innerHTML = PANES[UI.view]();
   $("#modal").innerHTML = promptModal();
   const res = S.resources || {};
@@ -893,11 +911,8 @@ document.addEventListener("click", e => {
     api({ action:"announce_now" }, "posting the note — watch this row"); }
   else if (a === "toggleGoal") { UI.goalOpen = !UI.goalOpen; render(); }
   else if (a === "toggleAssess") { UI.assessOpen = !UI.assessOpen; render(); }
-  else if (a === "pauseCampaign") api({ action: el.dataset.paused ? "campaign_resume" : "campaign_pause" },
-      el.dataset.paused ? "campaign resumed" : "campaign paused — no more checks until you resume");
-  else if (a === "qualityToggle") { const on = (S.quality || {}).enabled;
-    api({ action:"setting", key:"QUALITY_ENABLED", value: on ? "false" : "true" },
-        on ? "Daily quality pass off" : "Daily quality pass on — runs at the set hour"); }
+  else if (a === "feature") { const id = el.dataset.id, on = isOff(id), [nm, offMsg, onMsg] = FEATURES[id];
+    api({ action:"feature_set", id, on }, `${nm} ${on ? "on" : "off"} — ${on ? onMsg : offMsg}${on && S.paused ? " (once Pause everything is off)" : ""}`); }
   else if (a === "qualityNow") { if (needConfirm("qualityNow"))
     api({ action:"quality_now" }, "quality pass started — this view shows it while it runs"); }
   else if (a === "viewQualityPrompt") openPrompt("quality", "/api/prompt?loop=quality");

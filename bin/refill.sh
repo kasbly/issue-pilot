@@ -25,6 +25,14 @@ if [ -z "$force" ] && [ "$count" -ge "$REFILL_THRESHOLD" ]; then
   exit 0
 fi
 
+# scanner switched off on the panel: the housekeeping above still ran, no new scan
+# starts. "Run now" is a deliberate click and still works.
+if [ -z "$force" ] && feature_off scanner; then
+  log "scanner switched off from the panel — no scan"
+  echo "$(date +%s) off queue=$count" >"$STATE_DIR/refill-last"
+  exit 0
+fi
+
 # ponytail: flock so an overlapping timer fire never runs two scanners at once
 # (a force click during a running scan keeps its flag and applies to the next run)
 exec 9>"$STATE_DIR/refill.lock"

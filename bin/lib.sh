@@ -18,6 +18,9 @@ log() { echo "[$(date '+%F %T')] $*"; }
 # restarting anything): system-wide pause, and per-lane enable/disable
 paused() { [ -f "$STATE_DIR/paused" ]; }
 lane_disabled() { [ -f "$STATE_DIR/lane-$1.disabled" ]; }
+# one feature switched off on its own (scanner | workers). Release, tenant note and
+# quality use their conf *_ENABLED key; a campaign uses its own pause state.
+feature_off() { [ -f "$STATE_DIR/$1.off" ]; }
 
 # per-lane config lookup with fallback: lane_get <id> <KEY> [default]
 lane_get() { local v="LANE_${1}_${2}"; echo "${!v:-${3:-}}"; }

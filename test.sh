@@ -164,6 +164,20 @@ grep -q '"engine":"codex".*"in":60,"cached":40,"out":7' "$tmp/state/costs.jsonl"
   || { echo "FAIL cost-log: multi-engine command not attributed to codex"; exit 1; }
 echo "ok   cost-log picks the engine from the model"
 
+# scanner switched off on the panel: refill scans nothing; "Run now" still does
+make_conf always "SCANNER_CMD='touch $tmp/scanned'; SCANNER_MODEL=m; SCANNER_ROTATION=bugs" 3
+mkdir -p "$tmp/stub"; printf '#!/bin/sh\nexit 0\n' >"$tmp/stub/gh"
+command -v flock >/dev/null || printf '#!/bin/sh\nexit 0\n' >"$tmp/stub/flock"
+command -v timeout >/dev/null || printf '#!/bin/sh\nshift 3; exec "$@"\n' >"$tmp/stub/timeout"
+chmod +x "$tmp"/stub/*; touch "$tmp/state/scanner.off"
+PATH="$tmp/stub:$PATH" bash bin/refill.sh >"$tmp/refill.out" 2>&1 </dev/null || { tail -20 "$tmp/refill.out"; echo "FAIL scanner off: refill errored"; exit 1; }
+[ ! -f "$tmp/scanned" ] && grep -q "^[0-9]* off " "$tmp/state/refill-last" || { echo "FAIL scanner off: a scan ran"; exit 1; }
+touch "$tmp/state/refill-force"
+PATH="$tmp/stub:$PATH" bash bin/refill.sh >"$tmp/refill.out" 2>&1 </dev/null || true
+[ -f "$tmp/scanned" ] || { tail -20 "$tmp/refill.out"; echo "FAIL scanner off: Run now did not scan"; exit 1; }
+rm -f "$tmp/state/scanner.off"
+echo "ok   scanner switch"
+
 # Exercise the actual runner in a disposable home. No remote, credentials or agents.
 (
   make_conf always 'BASE_BRANCH=dev

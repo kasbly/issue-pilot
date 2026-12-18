@@ -22,10 +22,10 @@ while true; do
   for id in "${!lane_pid[@]}"; do
     if kill -0 "${lane_pid[$id]}" 2>/dev/null; then
       # the pacer zeroed this lane (quota back on pace / resources gone), the panel
-      # disabled it, or the whole system was paused: stop the batch process group
+      # disabled it, or the workers / the whole system were paused: stop the batch process group
       # now instead of letting it run on stale concurrency
       c=$(cat "$STATE_DIR/lane-$id.concurrency" 2>/dev/null || echo 0)
-      if paused || lane_disabled "$id" || [ "$c" -eq 0 ]; then
+      if paused || feature_off workers || lane_disabled "$id" || [ "$c" -eq 0 ]; then
         log "lane $id: target dropped to 0 — stopping running batch"
         kill -TERM -- "-${lane_pid[$id]}" 2>/dev/null || kill -TERM "${lane_pid[$id]}" 2>/dev/null || true
       fi
@@ -101,7 +101,7 @@ while true; do
     was_paused=0
   fi
 
-  if ! paused && [ -n "$(ready_issues | head -1)" ]; then
+  if ! paused && ! feature_off workers && [ -n "$(ready_issues | head -1)" ]; then
     sort_dir=asc; [ "${ISSUE_ORDER:-oldest}" = "newest" ] && sort_dir=desc
     for id in ${LANES:-}; do
       [ -n "${lane_pid[$id]:-}" ] && continue
