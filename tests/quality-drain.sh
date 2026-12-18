@@ -86,3 +86,33 @@ if grep -Fq 'worktree remove' "$tmp/state/prompts/quality.sent.md"; then exit 1;
 run_tick
 test "$(wc -l < "$tmp/batches")" -eq 19
 echo "ok   real queue, worker failures, 11 fixes, owner decision, stall, backoff and resume"
+
+pilot="$tmp/runner/quality-workspaces-v1"
+mkdir "$pilot"
+cp bin/quality-workspaces.sh "$tmp/runner/bin"
+echo 'QUALITY_TZ=Asia/Riyadh' >> "$tmp/issue-pilot.conf"
+echo workspace > "$pilot/WORKSPACE_QUALITY.md"
+echo workspace > "$pilot/quality-workspace.mjs"
+echo 'Trial $QUALITY_WORKSPACE $QUALITY_TENANT_ID $QUALITY_WORKSPACE_TOOLS' > "$pilot/site.md"
+cat > "$pilot/quality-workspaces.json" <<'JSON'
+[{"slug":"main","id":"root","mode":"pack"},
+ {"slug":"sample","id":"sampleid","mode":"workspace","start":"2020-01-01","until":"2090-01-01"},
+ {"slug":"expired","id":"old","mode":"workspace","start":"2020-01-01","until":"2020-01-08"},
+ {"slug":"future","id":"later","mode":"workspace","start":"2090-01-01","until":"2090-01-08"}]
+JSON
+rm "$tmp/closed" "$q/day" "$tmp/test.sqlite"
+: > "$tmp/batches"
+sed -i.bak "s/process.env.QUALITY_DAY,'test'/process.env.QUALITY_DAY,process.env.QUALITY_WORKSPACE||'test'/" "$tmp/agent"
+run_tick
+test "$(wc -l < "$tmp/batches")" -eq 26
+sed -n '1p' "$tmp/batches" | grep -Eq '^quality/[0-9]'
+sed -n '2p' "$tmp/batches" | grep -q '^quality/sample-'
+test ! -e "$q/active"
+test ! -e "$q/workspaces/expired" && test ! -e "$q/workspaces/future"
+grep -q ' finished$' "$q/workspaces/sample/last"
+grep -q 'Trial sample sampleid' "$tmp/state/prompts/quality-sample.sent.md"
+if grep -q 'Use the private copy' "$tmp/state/prompts/quality-sample.sent.md"; then exit 1; fi
+test -s "$tmp/sample.sqlite"
+run_tick
+test "$(wc -l < "$tmp/batches")" -eq 26
+echo "ok   isolated slots, rotation, private prompts and trial expiry"

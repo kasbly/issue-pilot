@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Evaluation-only. No general site settings, caller-supplied URLs or pack suite.
+set -euo pipefail
+set +x
+umask 077
+slug=$1 tenant=$2 test_name=$3
+pilot=$(cd "$(dirname "$0")" && pwd)
+day=$(TZ=Asia/Riyadh date +%F)
+jq -e --arg slug "$slug" --arg id "$tenant" --arg day "$day" '
+  [.[]|select(.mode=="workspace" and .slug==$slug and .id==$id and .start<=$day and $day<.until)]|length==1
+' "$pilot/quality-workspaces.json" >/dev/null
+[[ "$slug" =~ ^[a-z][a-z0-9-]*$ && "$test_name" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || exit 1
+[[ "$(pwd -P)" == /data/quality-eval/worktrees/quality/"$slug"-*/packages/ai ]] || exit 1
+[ ../../.env -ef /data/quality-eval/kasbly.env ] || exit 1
+export BACKGROUND_JOBS_DISABLED=true PROMPTFOO_DISABLE_TELEMETRY=1
+export PROMPTFOO_CONFIG_DIR=/data/quality-eval/promptfoo-home-"$slug"
+unset KASBLY_EVAL_API_TOKEN KASBLY_EVAL_DRY_RUN KASBLY_EVAL_PRESERVE_CONVERSATIONS KASBLY_REVIEW_API_KEY
+export KASBLY_EVAL_API_URL=http://127.0.0.1:3003/api KASBLY_EVAL_CONVERSATION_MODE=api KASBLY_EVAL_RUNS=1
+root="promptfoo/tests/$slug/conversation"
+output="promptfoo/output/quality-pipeline/runs/$slug"
+mkdir -p "$output"
+run=$(mktemp -d "$output/$day.XXXXXXXX")
+config=$(mktemp .quality-case.XXXXXXXX.json)
+cleanup() {
+  rm -f "$config"
+  (cd ../.. && scripts/eval-api.sh stop 3003) >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+(cd ../.. && scripts/eval-api.sh stop 3003 && scripts/eval-api.sh start 3003) >/dev/null 2>&1
+files=("$root"/*.yaml)
+if [ "$test_name" != suite ]; then files=("$root/$test_name.yaml"); fi
+echo '{}' >"$run/summary.json"
+for file in "${files[@]}"; do
+  name=$(basename "$file" .yaml)
+  [[ "$name" =~ ^[a-z0-9][a-z0-9_-]*$ && -f "$file" && ! -L "$file" ]] || exit 1
+  jq -n --arg file "$file" '{
+    prompts:["{{scenario_id}}"],
+    providers:[{id:"file://promptfoo/providers/kasbly-conversation-scenario.cjs",config:{mode:"api",runs:1,requestTimeoutMs:180000}}],
+    tests:[$file]
+  }' > "$config"
+  KASBLY_EVAL_SUPER_ADMIN_TOKEN=$(/data/quality-eval/mint-eval-token.sh "$tenant" 2>/dev/null)
+  [ -n "$KASBLY_EVAL_SUPER_ADMIN_TOKEN" ] || exit 1
+  export KASBLY_EVAL_SUPER_ADMIN_TOKEN
+  result="$run/$name.json"
+  rc=0
+  node_modules/.bin/promptfoo eval --config "$config" --output "$result" --no-cache -j 1 --no-progress-bar >/dev/null 2>&1 || rc=$?
+  unset KASBLY_EVAL_SUPER_ADMIN_TOKEN
+  [ "$rc" = 0 ] || [ "$rc" = 100 ] || exit 1
+  # Only actual assertion failures can serve as a failing baseline.
+  ok=$(jq -er --arg id "$slug-$name" '
+    .results.results | if length==1 and .[0].vars.scenario_id==$id and
+      (.[0].success|type=="boolean") and (.[0].success or .[0].failureReason==1) and
+      (.[0].response.output|fromjson|(.runs|length)>0 and .summary.errors==[])
+      then (.[0].success|tostring) else error("incomplete scenario") end' "$result" 2>/dev/null)
+  jq --arg name "$name" --argjson ok "$ok" '.[$name]=$ok' "$run/summary.json" >"$run/next"
+  mv "$run/next" "$run/summary.json"
+done
+cat "$run/summary.json"

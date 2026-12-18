@@ -23,7 +23,7 @@ summarize() {
   local outcome="$1" now units
   now=$(date +%s)
   printf '%s %s 0 %s\n' "$now" "${pr:--}" "$outcome" >"$QDIR/last"
-  units=$(jq -s --arg prefix "$today-batch-" \
+  units=$(jq -s --arg prefix "$slot_name-batch-" \
     '[.[] | select(.kind=="quality" and ((.detail // "")|startswith($prefix))) | .tok] | if length>0 then add else null end' \
     "$STATE_DIR/costs.jsonl" 2>/dev/null || echo null)
   jq -r --arg phase "$outcome" --arg pr "${pr:--}" --arg units "$units" '
@@ -43,7 +43,7 @@ summarize() {
     (if .cost.unknown then "بعض التكاليف غير متاحة" else empty end),
     $pr' <<<"$snapshot" >"$daily.tmp"
   mv "$daily.tmp" "$daily"
-  log "quality $today $outcome, pending $(jq -r .pending <<<"$snapshot")"
+  log "quality $slot_name $outcome, pending $(jq -r .pending <<<"$snapshot")"
 }
 retry_slot() {
   # Technical failure is a resumable state. Avoid repeated model calls while
@@ -56,7 +56,7 @@ retry_slot() {
   write_slot "$(( $(date +%s) + delay - 5 ))"
   if [ -n "${snapshot:-}" ]; then summarize "retry $reason"; else echo "$(date +%s) - 0 retry $reason" >"$QDIR/last"; fi
   if [ "$failures" -eq 1 ] && [ -n "${NOTIFY_CMD:-}" ]; then
-    MSG="issue-pilot: quality $today retrying automatically ($reason)" bash -c "$NOTIFY_CMD" || true
+    MSG="issue-pilot: quality $slot_name retrying automatically ($reason)" bash -c "$NOTIFY_CMD" || true
   fi
   exit 1
 }
@@ -74,7 +74,7 @@ while :; do
     # A reviewer may merge between batches. Never push to a closed PR.
     n=2
     while [ "$pr_state" = MERGED ] || [ "$pr_state" = CLOSED ]; do
-      branch="quality/$today-part-$n"; n=$((n+1))
+      branch="quality/$slot_name-part-$n"; n=$((n+1))
       observe_pr || retry_slot github
     done
     timeout 5m git -C "$REPO_DIR" fetch -q origin "$BASE_BRANCH" 2>/dev/null || retry_slot fetch
@@ -87,12 +87,15 @@ while :; do
   QUALITY_PROMPT=$(envsubst <"$template") || retry_slot template
   QUALITY_PROMPT+="$suffix"
   QUALITY_PROMPT+=$'\n'"Existing PR: $pr. Batch $batch. Read night status before starting."
+  if [ -n "$workspace_slug" ]; then
+    QUALITY_PROMPT+=$'\n'"Your only workspace is $workspace_slug. Tenant ID $workspace_id. Inbox tools from $QUALITY_WORKSPACE_TOOLS."
+  fi
   export QUALITY_PROMPT
-  printf '%s\n' "$QUALITY_PROMPT" >"$STATE_DIR/prompts/quality.sent.md"
-  log "quality $today batch $batch starting"
+  printf '%s\n' "$QUALITY_PROMPT" >"$STATE_DIR/prompts/quality${workspace_slug:+-$workspace_slug}.sent.md"
+  log "quality $slot_name batch $batch starting"
   success=true
   timeout --kill-after=90s 4h bash -c "$QUALITY_CMD" 9>&- >/dev/null 2>&1 || success=false
-  bash "$PKG_DIR/bin/cost-log.sh" quality "$today-batch-$batch" "$start" "$QUALITY_CMD" "${QUALITY_MODEL:-}" || true
+  bash "$PKG_DIR/bin/cost-log.sh" quality "$slot_name-batch-$batch" "$start" "$QUALITY_CMD" "${QUALITY_MODEL:-}" || true
   printf '%s %s %s success=%s\n' "$start" "$branch" "$batch" "$success" >>"$QDIR/quality.log"
   previous=$(jq -r .progress <<<"$snapshot")
   snapshot=$(queue status) || retry_slot ledger
@@ -116,11 +119,12 @@ while :; do
       gh pr edit "$pr" -R "$GH_REPO" --add-assignee "$QUALITY_ASSIGNEE" --add-reviewer "$QUALITY_ASSIGNEE" >/dev/null 2>&1 || log "quality: could not assign $pr"
     fi
     if [ -n "${NOTIFY_CMD:-}" ]; then
-      MSG="issue-pilot: quality $today finished, PR $pr, decisions $(jq -r '.totals.owner//0' <<<"$snapshot")" bash -c "$NOTIFY_CMD" || true
+      MSG="issue-pilot: quality $slot_name finished, PR $pr, decisions $(jq -r '.totals.owner//0' <<<"$snapshot")" bash -c "$NOTIFY_CMD" || true
     fi
     break
   fi
   [ "$(jq -r .progress <<<"$snapshot")" != "$previous" ] || retry_slot no-progress
   rm -f "$QUALITY_BATCH_DIR/failures"
   summarize continuing
+  if [ "$rotate" = true ]; then exit 75; fi
 done

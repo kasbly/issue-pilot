@@ -15,7 +15,7 @@ remote branch with all prior commits, or start from origin/$BASE_BRANCH only
 when genuinely new. Review earlier batch reports and incomplete publications
 in $QUALITY_BATCH_DIR before acting. Do not discard work, reset, force-push,
 prune, remove worktrees or reapply an already verified fix. Keep all successful
-batches on one draft PR against $BASE_BRANCH. Check and reconcile its head
+batches on one ready-for-review PR against $BASE_BRANCH. Check and reconcile its head
 before each push, update its cumulative Arabic body and never merge it.
 If there was an interrupted previous day, check its reports and outstanding
 diffs before processing carried references. Never duplicate unmerged work.

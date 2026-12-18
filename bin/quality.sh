@@ -71,7 +71,18 @@ if ! flock -n 9; then
   exit 0
 fi
 
+# Keep one exclusive descriptor and one refresh interlock across all batches.
+# Subshells isolate site settings, PRs, retries, and the local day gate.
+run_quality_slot() {
 today=$(quality_date +%F)
+if [ -n "${workspace_slug:-}" ]; then
+  QDIR="$QDIR/workspaces/$workspace_slug"
+  mkdir -p "$QDIR"
+  quality_due() {
+    [ "$(cat "$QDIR/day" 2>/dev/null)" != "$(quality_date +%F)" ] &&
+      [ "$((10#$(quality_date +%H)))" -ge "${QUALITY_HOUR:-3}" ]
+  }
+fi
 if [ "${1:-tick}" != "--now" ] && [ "$mode" = pass ]; then
   paused && { log "system paused — quality pass skipped"; exit 0; }
   [ "${QUALITY_ENABLED:-false}" = "true" ] || exit 0
@@ -98,13 +109,14 @@ if [ "$uses_claude" = "true" ] && ! pick_claude_account; then
 fi
 
 log "quality $mode starting"
-touch "$QDIR/active"
+touch "$STATE_DIR/quality/active"
 # also on a stop or timeout: a stale marker reads as "running" to anything that waits on it
-trap 'rm -f "$QDIR/active"' EXIT
+if [ "$rotate" = false ]; then trap 'rm -f "$STATE_DIR/quality/active"' EXIT; fi
 trap 'exit 143' TERM INT
 start=$(date +%s)
 start_iso=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-branch="quality/$today" report="$QDIR/report-$today.md"
+slot_name="${workspace_slug:+$workspace_slug-}$today"
+branch="quality/$slot_name" report="$QDIR/report-$today.md"
 # a reading round's branch is only its worktree's: never pushed
 [ "$mode" = read ] && { branch="quality/$today-read-$(quality_date +%H%M)"; report="$QDIR/report-${branch#quality/}.md"; }
 # Never accept a stale report on a manual retry or two reads in the same minute.
@@ -182,6 +194,20 @@ if [ "$drain" = true ] && [ "$mode" = pass ]; then
   export QUALITY_BATCH_DIR="$QDIR/batches/$today"
   QUALITY_DB=$(cat "$drain_dir/inbox.path") || preflight_failed drain-ledger
   [[ "$QUALITY_DB" =~ ^/[a-zA-Z0-9_./-]+[.]sqlite$ ]] || preflight_failed drain-ledger
+  if [ -n "$workspace_slug" ]; then
+    # Don't inherit the pack tenant's exports, setup, publish credentials or paths.
+    QUALITY_PROMPT_EXTRA=
+    QUALITY_DB="${QUALITY_DB%/*}/$workspace_slug.sqlite"
+    export QUALITY_WORKSPACE="$workspace_slug" QUALITY_TENANT_ID="$workspace_id"
+    export QUALITY_WORKSPACE_TOOLS="$pilot"
+    export QUALITY_PIPELINE_DOC="$pilot/WORKSPACE_QUALITY.md"
+    if git -C "$REPO_DIR" show "origin/$BASE_BRANCH:packages/ai/promptfoo/WORKSPACE_QUALITY.md" 2>/dev/null | grep -Fx '<!-- issue-pilot: workspace-v1 -->' >/dev/null; then
+      export QUALITY_PIPELINE_DOC="packages/ai/promptfoo/WORKSPACE_QUALITY.md"
+      export QUALITY_WORKSPACE_TOOLS=promptfoo/scripts
+    fi
+    [ -s "$pilot/WORKSPACE_QUALITY.md" ] && [ -s "$pilot/quality-workspace.mjs" ] || preflight_failed workspace
+    QUALITY_PROMPT_EXTRA="$pilot/site.md"
+  fi
   export QUALITY_DB
   [ -s "$QUALITY_QUEUE" ] && [ -s "$PKG_DIR/bin/quality-drain.sh" ] || preflight_failed drain-tools
 fi
@@ -207,6 +233,7 @@ if [ -n "${QUALITY_PROMPT_EXTRA:-}" ]; then
       END {if (skip) exit 1}' <<<"$extra") || preflight_failed cleanup
     if grep -Eq 'worktree (remove|prune)' <<<"$extra"; then preflight_failed cleanup; fi
   fi
+  if [ -n "$workspace_slug" ]; then extra=$(envsubst '$QUALITY_WORKSPACE $QUALITY_TENANT_ID $QUALITY_WORKSPACE_TOOLS' <<<"$extra"); fi
   QUALITY_PROMPT+=$'\n\n'"$extra"
 fi
 if [ "$mode" = read ]; then
@@ -293,3 +320,13 @@ if [ "$outcome" = finished ] && [ "${QUALITY_CATCHUP_AFTER_PASS:-false}" = "true
   bash "$PKG_DIR/bin/quality.sh" --catch-up
 fi
 exit 0
+}
+
+workspace_slug=
+rotate=false
+pilot="$PKG_DIR/quality-workspaces-v1"
+if [ "$drain" != true ] || [ "${1:-tick}" != tick ] || [ ! -d "$pilot" ]; then
+  run_quality_slot "$@"
+  exit $?
+fi
+. "$PKG_DIR/bin/quality-workspaces.sh"
