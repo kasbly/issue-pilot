@@ -245,6 +245,7 @@ CAMPAIGN_CMD='claude -p "$(envsubst < examples/campaign.md)" --model opus --effo
 # See examples/quality.md. Manual run: `issue-pilot quality --now`.
 QUALITY_ENABLED=false                # hourly timer acts only when true
 QUALITY_HOUR=3                       # 0-23, in QUALITY_TZ
+#QUALITY_PRIVATE_REVIEW=true         # dashboard decisions, private ledger, omit raw output (see README)
 #QUALITY_TZ=Asia/Riyadh              # default: the server's time zone
 QUALITY_LABEL="quality/needs-you"
 #QUALITY_PIPELINE_DOC="docs/quality-pipeline.md"

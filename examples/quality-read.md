@@ -10,9 +10,7 @@ left.
   for the pipeline's tools; remove it when done.
 - Do record what the pipeline keeps outside the repo (its state file and cursors, items
   closed as noise in its local copy), so the next round starts where you stopped.
-- Each real problem goes in `$QUALITY_FINDINGS` (create it if missing) as a short
-  markdown entry: source and id, what is wrong, the evidence. Read the file first and
-  add to an existing entry rather than repeat it. The daily pass takes these first.
-- Write a short report to `$QUALITY_REPORT`: what you read, the verdicts, what went to
-  the findings file, what is left. When nothing is left to read after this round, make
+- $QUALITY_READ_RULE
+- Write a short report to `$QUALITY_REPORT`: what you read, the verdicts, what was
+  recorded, what is left. When nothing is left to read after this round, make
   the report's last line exactly `NOTHING LEFT`.

@@ -164,4 +164,100 @@ grep -q '"engine":"codex".*"in":60,"cached":40,"out":7' "$tmp/state/costs.jsonl"
   || { echo "FAIL cost-log: multi-engine command not attributed to codex"; exit 1; }
 echo "ok   cost-log picks the engine from the model"
 
+# Exercise the actual runner in a disposable home. No remote, credentials or agents.
+(
+  make_conf always 'BASE_BRANCH=dev
+QUALITY_ENABLED=true
+QUALITY_TZ=Asia/Riyadh
+QUALITY_HOUR=0
+QUALITY_MODEL=fixture
+QUALITY_CATCHUP_AFTER_PASS=true
+QUALITY_PIPELINE_DOC=quality.md
+QUALITY_PROMPT_EXTRA=site.md
+QUALITY_CMD="bash $ISSUE_PILOT_HOME/agent"' 3
+  mkdir -p "$tmp/tools"
+  export PATH="$tmp/tools:$PATH"
+  # The macOS test host has no util-linux flock. Serialize via the test process.
+  printf '#!/bin/sh\nexit 0\n' > "$tmp/tools/flock"
+  cat > "$tmp/tools/git" <<'STUB'
+#!/bin/sh
+case "$3" in
+  fetch) test ! -e fail-fetch ;;
+  show) if [ -e old ]; then echo legacy; else echo '<!-- issue-pilot: private-review-v1 -->'; fi ;;
+  *) exit 1 ;;
+esac
+STUB
+  cat > "$tmp/tools/gh" <<'STUB'
+#!/bin/sh
+echo "$1 $2" >> calls
+STUB
+  chmod +x "$tmp/tools/"*
+  cat > "$tmp/agent" <<'STUB'
+echo private-sentinel >&2
+echo "$QUALITY_BRANCH" >> launched
+case "$(cat result)" in
+  fail) exit 1 ;;
+  empty) exit 0 ;;
+  blocked) echo BLOCKED > "$QUALITY_REPORT" ;;
+  ok) echo 'NOTHING LEFT' > "$QUALITY_REPORT" ;;
+esac
+STUB
+  cat > "$tmp/site.md" <<'SITE'
+- Step 1 cheap filter (Jev): obsolete
+  private-sentinel
+- Step 6 (republish): keep this step
+SITE
+  q="$tmp/state/quality"
+  rm -f "$q/day"
+  touch "$tmp/fail-fetch"
+  if bash bin/quality.sh tick; then exit 1; fi
+  test ! -e "$q/day" && test ! -e "$tmp/launched" || exit 1
+  rm "$tmp/fail-fetch"
+  echo fail > "$tmp/result"
+  bash bin/quality.sh tick
+  bash bin/quality.sh tick
+  test "$(wc -l < "$tmp/launched")" -eq 1
+  grep -q 'agent exited non-zero' "$q/last"
+  today=$(TZ=Asia/Riyadh date +%F)
+  echo 'old report' > "$q/report-$today.md"
+  echo empty > "$tmp/result"
+  bash bin/quality.sh --now
+  grep -q 'no report' "$q/last"
+  echo blocked > "$tmp/result"
+  bash bin/quality.sh --now
+  grep -q 'blocked' "$q/last"
+  test ! -e "$q/read-last"
+  echo ok > "$tmp/result"
+  bash bin/quality.sh --now
+  grep -q 'finished, nothing left' "$q/read-last"
+  test "$(wc -l < "$tmp/launched")" -eq 5
+  test ! -e "$q/active"
+  grep -q 'keep this step' "$tmp/state/prompts/quality.sent.md"
+  grep -q 'dashboard decision cards' "$tmp/state/prompts/quality-read.sent.md"
+  grep -q 'masked fields to Jev through OpenRouter' "$tmp/state/prompts/quality.sent.md"
+  if grep -Eiq 'private-sentinel|jev-ask|findings.md' "$tmp/state/prompts/"*.md "$q/quality.log"; then exit 1; fi
+  if grep -q '^issue ' "$tmp/calls"; then exit 1; fi
+  # Before the product PR merges, a site bundle supplies the private document.
+  # A missing component blocks launch. A merged document wins even with a stale bundle.
+  bundle="$tmp/runner/quality-bootstrap"
+  mkdir -p "$tmp/runner/bin" "$tmp/runner/examples" "$bundle"
+  cp bin/{quality,lib,cost-log}.sh "$tmp/runner/bin"
+  cp examples/quality*.md "$tmp/runner/examples"
+  echo '<!-- issue-pilot: private-review-v1 -->' > "$bundle/QUALITY_PIPELINE_PROMPT.md"
+  touch "$tmp/old"
+  if bash "$tmp/runner/bin/quality.sh" --read; then exit 1; fi
+  test "$(wc -l < "$tmp/launched")" -eq 5
+  for module in inbox ledger redaction jev; do echo fixture > "$bundle/quality-$module.mjs"; done
+  bash "$tmp/runner/bin/quality.sh" --read
+  grep -Fq "$bundle/QUALITY_PIPELINE_PROMPT.md" "$tmp/state/prompts/quality-read.sent.md"
+  rm "$tmp/old" "$bundle/quality-jev.mjs"
+  bash "$tmp/runner/bin/quality.sh" --read
+  grep -Fq 'quality.md' "$tmp/state/prompts/quality-read.sent.md"
+  if grep -Fq "$bundle/" "$tmp/state/prompts/quality-read.sent.md"; then exit 1; fi
+  echo 'Use Jev' > "$tmp/site.md"
+  if bash bin/quality.sh --now; then exit 1; fi
+  test "$(wc -l < "$tmp/launched")" -eq 7
+)
+echo "ok   private quality runner, preflight recovery and catch-up"
+
 echo "all checks passed"

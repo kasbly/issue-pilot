@@ -292,6 +292,32 @@ verified promotion, `QUALITY_AFTER_RELEASE_CMD` runs (for example: wait for the
 deploy, apply the changed content, republish the tests people rate). The panel's
 Quality view shows the last pass, its PR, the open decisions, and has Run now.
 
+### Private review mode
+
+Set `QUALITY_PRIVATE_REVIEW=true` in the operator config to pin this policy.
+A pipeline document on the fetched base branch can also opt in with the standalone
+line `<!-- issue-pilot: private-review-v1 -->`. Deploy the runner **and both bundled
+templates** together before enabling the document. Remove obsolete external
+classifier instructions from the extra site prompt. The renderer strips the known
+legacy Step 1 block in memory and rejects remaining references.
+
+This mode routes decisions to the dashboard and skips GitHub issue handling in
+the runner. It keeps status lines instead of raw agent output. It does not scrub
+old files, the agent's own session store or report content. Use only the private inbox command for masked Jev screening. Restrict the hosted agent's credentials,
+filesystem and network separately. Prompt rules alone cannot enforce isolation.
+
+An optional site-owned `quality-bootstrap/` beside `bin/` can supply a reviewed
+private pipeline document and its four CLI modules before the first product PR
+merges. The document must reference its own inbox module, use the selected
+checkout for scope and output, and contain the private marker. Incomplete
+bundles fail closed. A marked base-branch document always wins.
+
+A failed fetch or preflight leaves the daily slot open for the next hourly tick.
+After agent launch the day stays claimed even on failure. Reconcile any partial
+publication before a manual retry. Missing reports, failed commands or a line
+containing just `BLOCKED` stop the automatic reading rounds. A retry never reuses
+an earlier report as proof of success.
+
 ## The panel — mission desk
 
 `issue-pilot-web.service` serves `web/` plus a small write API — bind it to a

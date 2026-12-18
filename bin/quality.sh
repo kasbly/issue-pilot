@@ -14,6 +14,7 @@
 #                              left (at most N, QUALITY_CATCHUP_MAX, default 8)
 . "$(dirname "$0")/lib.sh"
 cd "$ISSUE_PILOT_HOME"
+umask 077
 QDIR="$STATE_DIR/quality"
 mkdir -p "$QDIR"
 
@@ -32,10 +33,15 @@ fi
 if [ "${1:-}" = "--catch-up" ]; then
   # stops early for the daily pass, so a long catch-up never holds its slot
   max="${2:-${QUALITY_CATCHUP_MAX:-8}}"
+  [[ "$max" =~ ^[1-9][0-9]*$ ]] || { log "invalid reading round limit"; exit 2; }
   log "quality catch-up: up to $max reading rounds"
   for round in $(seq 1 "$max"); do
+    paused && { log "quality catch-up: paused"; break; }
     quality_due && { log "quality catch-up: the daily pass is due — stopping"; break; }
-    bash "$PKG_DIR/bin/quality.sh" --read
+    # A failed child cannot inherit the previous round's success.
+    if ! bash "$PKG_DIR/bin/quality.sh" --read; then
+      r="reading failed"; log "quality catch-up: $r"; break
+    fi
     r=$(cut -d' ' -f2- "$QDIR/read-last" 2>/dev/null)
     case "$r" in
       "finished, nothing left") log "quality catch-up: done after $round rounds"; break ;;
@@ -68,10 +74,10 @@ fi
 uses_claude="${QUALITY_USES_CLAUDE:-true}"
 case "${QUALITY_MODEL:-}" in grok-*|gpt-*) uses_claude=false ;; ?*) uses_claude=true ;; esac
 if [ "$uses_claude" = "true" ] && ! pick_claude_account; then
+  [ "$mode" = read ] && echo "$(date +%s) deferred" >"$QDIR/read-last"
   log "quality pass deferred — the next hourly check retries"
   exit 0
 fi
-[ "$mode" = pass ] && echo "$today" >"$QDIR/day"   # claimed: a failed pass waits for tomorrow or "Run now"
 
 log "quality $mode starting"
 touch "$QDIR/active"
@@ -82,7 +88,12 @@ start=$(date +%s)
 start_iso=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 branch="quality/$today" report="$QDIR/report-$today.md"
 # a reading round's branch is only its worktree's: never pushed
-[ "$mode" = read ] && { branch="quality/$today-read-$(date +%H%M)"; report="$QDIR/report-${branch#quality/}.md"; }
+[ "$mode" = read ] && { branch="quality/$today-read-$(quality_date +%H%M)"; report="$QDIR/report-${branch#quality/}.md"; }
+# Never accept a stale report on a manual retry or two reads in the same minute.
+if [ -e "$report" ]; then
+  report="${report%.md}-$start-$$.md"
+  [ "$mode" != read ] || branch="$branch-$start-$$"
+fi
 export GH_REPO READY_LABEL BASE_BRANCH="${BASE_BRANCH:-main}" \
   REPO_DIR="${REPO_DIR:-$ISSUE_PILOT_HOME/repo}" QUALITY_FINDINGS="$QDIR/findings.md" \
   QUALITY_LABEL="${QUALITY_LABEL:-quality/needs-you}" QUALITY_BRANCH="$branch" \
@@ -91,11 +102,76 @@ export GH_REPO READY_LABEL BASE_BRANCH="${BASE_BRANCH:-main}" \
 # render the prompt here, once: the CMD sends "$QUALITY_PROMPT", and the panel shows
 # this exact text as "as sent last run"
 # the pass follows the pipeline document as it is on BASE_BRANCH right now
-git -C "$REPO_DIR" fetch -q origin "$BASE_BRANCH" 2>/dev/null || log "quality: could not fetch origin/$BASE_BRANCH"
-QUALITY_PROMPT="$(envsubst <"${QUALITY_PROMPT_FILE:-examples/quality.md}")"
-[ -n "${QUALITY_PROMPT_EXTRA:-}" ] && [ -f "$QUALITY_PROMPT_EXTRA" ] && QUALITY_PROMPT+=$'\n\n'"$(cat "$QUALITY_PROMPT_EXTRA")"
-# last, so it overrides where the work lands in both texts above
-[ "$mode" = read ] && QUALITY_PROMPT+=$'\n\n'"$(envsubst <"${QUALITY_READ_PROMPT_FILE:-examples/quality-read.md}")"
+# All preflight failures leave the slot unclaimed. The next timer tick may retry
+# without repeating a publish, a decision card, or a branch push.
+preflight_failed() {
+  log "quality $mode preflight failed: $1"
+  if [ "$mode" = read ]; then
+    echo "$(date +%s) preflight failed" >"$QDIR/read-last"
+  else
+    echo "$(date +%s) - 0 preflight failed" >"$QDIR/last"
+  fi
+  exit 1
+}
+git -C "$REPO_DIR" fetch -q origin "$BASE_BRANCH" 2>/dev/null || preflight_failed fetch
+[ -n "${QUALITY_CMD:-}" ] || preflight_failed command
+private="${QUALITY_PRIVATE_REVIEW:-false}"
+if [ -n "$QUALITY_PIPELINE_DOC" ]; then
+  doc=$(git -C "$REPO_DIR" show "origin/$BASE_BRANCH:$QUALITY_PIPELINE_DOC" 2>/dev/null) || preflight_failed document
+  [ -n "$doc" ] || preflight_failed document
+  if grep -Fxq '<!-- issue-pilot: private-review-v1 -->' <<<"$doc"; then
+    private=true
+  elif [ -d "$PKG_DIR/quality-bootstrap" ]; then
+    # Explicit, site-installed transition bundle. Keep the checkout on the base
+    # branch. The first merged private-review document supersedes this bundle.
+    export QUALITY_PIPELINE_DOC="$PKG_DIR/quality-bootstrap/QUALITY_PIPELINE_PROMPT.md"
+    for f in "$QUALITY_PIPELINE_DOC" "$PKG_DIR"/quality-bootstrap/quality-{inbox,ledger,redaction,jev}.mjs; do
+      [ -s "$f" ] || preflight_failed bootstrap
+    done
+    grep -Fxq '<!-- issue-pilot: private-review-v1 -->' "$QUALITY_PIPELINE_DOC" || preflight_failed bootstrap
+    private=true
+  fi
+fi
+case "$private" in
+  true)
+    export QUALITY_DECISION_RULE="Use dashboard decision cards only. Never create or change GitHub issues."
+    export QUALITY_BACKLOG_RULE="Use the private review ledger from the pipeline document. Never open legacy findings, exports or logs in an agent session."
+    export QUALITY_READ_RULE="Record only confirmed, structured verdicts in the private ledger. If screening is unavailable, report BLOCKED and stop. Never classify from IDs alone."
+    ;;
+  false)
+    export QUALITY_DECISION_RULE="Record each unresolved business decision in one GitHub issue labelled $QUALITY_LABEL, never $READY_LABEL. Search open issues first and avoid duplicates."
+    export QUALITY_BACKLOG_RULE="Take earlier findings in $QUALITY_FINDINGS first within budget. Remove only handled entries."
+    export QUALITY_READ_RULE="Add each real problem to $QUALITY_FINDINGS with source, ID and evidence. Extend existing entries rather than repeating them."
+    ;;
+  *) preflight_failed policy ;;
+esac
+template="${QUALITY_PROMPT_FILE:-$PKG_DIR/examples/quality.md}"
+QUALITY_PROMPT=$(envsubst <"$template") || preflight_failed template
+[ -n "$QUALITY_PROMPT" ] || preflight_failed template
+if [ -n "${QUALITY_PROMPT_EXTRA:-}" ]; then
+  [ -s "$QUALITY_PROMPT_EXTRA" ] || preflight_failed site
+  extra=$(cat "$QUALITY_PROMPT_EXTRA") || preflight_failed site
+  if [ "$private" = true ]; then
+    # Migrate the old site instruction in memory only. Reject any unfamiliar
+    # classifier recipe instead of rendering secrets or an ambiguous policy.
+    extra=$(awk '/^- Step 1 cheap filter [(]Jev[)]:/ {skip=1; next}
+      skip && /^- Step 6 / {skip=0}
+      !skip {sub(/and quoted customer messages exactly as they are[.]/, "and omit customer text."); print}
+      END {if (skip) exit 1}' <<<"$extra") || preflight_failed site
+  fi
+  QUALITY_PROMPT+=$'\n\n'"$extra"
+fi
+if [ "$mode" = read ]; then
+  reading=$(envsubst <"${QUALITY_READ_PROMPT_FILE:-$PKG_DIR/examples/quality-read.md}") || preflight_failed reader
+  [ -n "$reading" ] || preflight_failed reader
+  if [ "$private" = true ] && [[ "$reading" != *"$QUALITY_READ_RULE"* ]]; then preflight_failed reader; fi
+  QUALITY_PROMPT+=$'\n\n'"$reading"
+fi
+if [ "$private" = true ]; then
+  [[ "$QUALITY_PROMPT" == *"$QUALITY_DECISION_RULE"* && "$QUALITY_PROMPT" == *"$QUALITY_BACKLOG_RULE"* ]] || preflight_failed policy
+  if grep -Eiq 'jev|findings[.]md' <<<"$QUALITY_PROMPT"; then preflight_failed legacy; fi
+  QUALITY_PROMPT+=$'\n\n''Private review. Only structured, non-identifying evidence may enter this session, reports or cards. Never retrieve or transmit private text. Classify only via the private inbox screen command. Only that command may send masked fields to Jev through OpenRouter. Never use a fallback, dump a request or expose credentials.'
+fi
 export QUALITY_PROMPT
 mkdir -p "$STATE_DIR/prompts"
 sent="$STATE_DIR/prompts/quality.sent.md"; [ "$mode" = read ] && sent="$STATE_DIR/prompts/quality-read.sent.md"
@@ -103,11 +179,22 @@ sent="$STATE_DIR/prompts/quality.sent.md"; [ "$mode" = read ] && sent="$STATE_DI
     "${QUALITY_PROMPT_FILE:-examples/quality.md}${QUALITY_PROMPT_EXTRA:+ + $QUALITY_PROMPT_EXTRA}"
   printf '%s\n' "$QUALITY_PROMPT"; } >"$sent"
 outcome=finished
-bash -c "$QUALITY_CMD" >>"$QDIR/quality.log" 2>&1 || outcome="agent exited non-zero"
+# Once execution starts the side effects may be ambiguous. Keep the claim even
+# on timeout. A person can reconcile the branch and retry explicitly with --now.
+if [ "$mode" = pass ]; then
+  echo "$today" >"$QDIR/day.tmp" && mv "$QDIR/day.tmp" "$QDIR/day" || exit 1
+fi
+if [ "$private" = true ]; then
+  bash -c "$QUALITY_CMD" >/dev/null 2>&1 || outcome="agent exited non-zero"
+  printf '%s %s %s\n' "$start_iso" "$branch" "$outcome" >>"$QDIR/quality.log"
+else
+  bash -c "$QUALITY_CMD" >>"$QDIR/quality.log" 2>&1 || outcome="agent exited non-zero"
+fi
 bash "$PKG_DIR/bin/cost-log.sh" quality "${branch#quality/}" "$start" "$QUALITY_CMD" "${QUALITY_MODEL:-}" || true
 
 if [ "$mode" = read ]; then
   if [ ! -s "$report" ]; then outcome="$outcome, no report"
+  elif grep -qx 'BLOCKED' "$report"; then outcome="blocked"
   elif [ "$outcome" = finished ] && [ "$(grep -v '^[[:space:]]*$' "$report" | tail -1)" = "NOTHING LEFT" ]; then
     outcome="finished, nothing left"
   fi
@@ -125,24 +212,30 @@ if [ -n "$pr" ] && [ -n "${QUALITY_ASSIGNEE:-}" ]; then
   gh pr edit "$pr" -R "$GH_REPO" --add-assignee "$QUALITY_ASSIGNEE" --add-reviewer "$QUALITY_ASSIGNEE" >/dev/null 2>&1 \
     || log "quality: could not assign $pr to $QUALITY_ASSIGNEE"
 fi
-new_issues=$(gh issue list -R "$GH_REPO" --state all --label "$QUALITY_LABEL" --search "created:>=$start_iso" \
-  --limit 100 --json number --jq '.[].number' 2>/dev/null || true)
-filed=$(grep -c . <<<"$new_issues" || true)
-for n in $new_issues; do
-  [ -n "${QUALITY_ASSIGNEE:-}" ] && { gh issue edit "$n" -R "$GH_REPO" --add-assignee "$QUALITY_ASSIGNEE" >/dev/null 2>&1 \
-    || log "quality: could not assign #$n to $QUALITY_ASSIGNEE"; }
-done
-# a decision is never worker-lane work, whoever added the ready label
-for n in $(gh issue list -R "$GH_REPO" --state open --label "$QUALITY_LABEL" --label "$READY_LABEL" \
-    --limit 100 --json number --jq '.[].number' 2>/dev/null); do
-  gh issue edit "$n" -R "$GH_REPO" --remove-label "$READY_LABEL" >/dev/null 2>&1 && log "quality: removed $READY_LABEL from #$n"
-done
+filed=0
+if [ "$private" = false ]; then
+  new_issues=$(gh issue list -R "$GH_REPO" --state all --label "$QUALITY_LABEL" --search "created:>=$start_iso" \
+    --limit 100 --json number --jq '.[].number' 2>/dev/null || true)
+  filed=$(grep -c . <<<"$new_issues" || true)
+  for n in $new_issues; do
+    [ -n "${QUALITY_ASSIGNEE:-}" ] && { gh issue edit "$n" -R "$GH_REPO" --add-assignee "$QUALITY_ASSIGNEE" >/dev/null 2>&1 \
+      || log "quality: could not assign #$n to $QUALITY_ASSIGNEE"; }
+  done
+  # a decision is never worker-lane work, whoever added the ready label
+  for n in $(gh issue list -R "$GH_REPO" --state open --label "$QUALITY_LABEL" --label "$READY_LABEL" \
+      --limit 100 --json number --jq '.[].number' 2>/dev/null); do
+    gh issue edit "$n" -R "$GH_REPO" --remove-label "$READY_LABEL" >/dev/null 2>&1 && log "quality: removed $READY_LABEL from #$n"
+  done
+fi
+if [ -s "$report" ] && grep -qx 'BLOCKED' "$report"; then outcome="blocked"; fi
 [ -s "$report" ] || outcome="$outcome, no report"
 echo "$(date +%s) ${pr:--} ${filed:-0} $outcome" >"$QDIR/last"
 log "quality pass $outcome after $(( ($(date +%s) - start) / 60 ))m — PR: ${pr:-none}, needs-you issues: ${filed:-0}"
 [ -n "${NOTIFY_CMD:-}" ] && { MSG="issue-pilot: quality pass $outcome — PR: ${pr:-none}, needs you: ${filed:-0}" bash -c "$NOTIFY_CMD" || true; }
 # read what the pass's budget left over, so the next pass starts from the findings
-if [ "${QUALITY_CATCHUP_AFTER_PASS:-false}" = "true" ]; then
+if [ "$outcome" = finished ] && [ "${QUALITY_CATCHUP_AFTER_PASS:-false}" = "true" ]; then
+  rm -f "$QDIR/active"
+  trap - EXIT
   exec 9>&-   # release the lock: each reading round takes it
   bash "$PKG_DIR/bin/quality.sh" --catch-up
 fi
