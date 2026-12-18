@@ -141,4 +141,9 @@ done
 echo "$(date +%s) ${pr:--} ${filed:-0} $outcome" >"$QDIR/last"
 log "quality pass $outcome after $(( ($(date +%s) - start) / 60 ))m — PR: ${pr:-none}, needs-you issues: ${filed:-0}"
 [ -n "${NOTIFY_CMD:-}" ] && { MSG="issue-pilot: quality pass $outcome — PR: ${pr:-none}, needs you: ${filed:-0}" bash -c "$NOTIFY_CMD" || true; }
+# read what the pass's budget left over, so the next pass starts from the findings
+if [ "${QUALITY_CATCHUP_AFTER_PASS:-false}" = "true" ]; then
+  exec 9>&-   # release the lock: each reading round takes it
+  bash "$PKG_DIR/bin/quality.sh" --catch-up
+fi
 exit 0

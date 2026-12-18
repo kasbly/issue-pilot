@@ -249,6 +249,10 @@ QUALITY_HOUR=3                       # 0-23, in QUALITY_TZ
 QUALITY_LABEL="quality/needs-you"
 #QUALITY_PIPELINE_DOC="docs/quality-pipeline.md"
 #QUALITY_ASSIGNEE="github-login"     # reviews/merges the daily PR and decides its issues
+# After the pass, read what its budget left over in reading rounds (quality.sh --catch-up):
+# no code changes, real problems go to state/quality/findings.md for the next pass.
+#QUALITY_CATCHUP_AFTER_PASS=false
+#QUALITY_CATCHUP_MAX=8                # rounds; stops earlier on NOTHING LEFT or when the pass is due
 # Reference $QUALITY_MODEL / $QUALITY_EFFORT in the command to make them editable
 # from the panel's Quality view:
 #QUALITY_MODEL="gpt-6.3-astra"
