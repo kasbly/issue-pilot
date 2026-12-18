@@ -153,6 +153,124 @@ make_conf always "" 3
 ) || exit 1
 echo "ok   daily quality slot"
 
+# named quality loops: config lookup, per-loop state and slot, the night window
+make_conf always "" 3
+( . bin/lib.sh
+  QUALITY_TZ=UTC QUALITY_HOUR=3 QUALITY_MODEL=m1 QUALITY_MARKETING_HOUR=4 QUALITY_MARKETING_PROMPT_FILE=p.md
+  [ "$(quality_get reply HOUR)" = 3 ] && [ "$(quality_get marketing HOUR)" = 4 ] \
+    || { echo "FAIL loops: per-loop key lookup"; exit 1; }
+  [ "$(quality_get marketing MODEL "$QUALITY_MODEL")" = m1 ] && [ -z "$(quality_get marketing PIPELINE_DOC)" ] \
+    || { echo "FAIL loops: shared keys fall back to the reply loop's, others never do"; exit 1; }
+  [ "$(quality_dir reply)" = "$STATE_DIR/quality" ] && [ "$(quality_dir marketing)" = "$STATE_DIR/quality-marketing" ] \
+    || { echo "FAIL loops: state dirs"; exit 1; }
+  QUALITY_MARKETING_HOUR=0; mkdir -p "$STATE_DIR/quality-marketing"; rm -f "$STATE_DIR/quality-marketing/day"
+  TZ=UTC date +%F >"$STATE_DIR/quality/day"
+  quality_due marketing || { echo "FAIL loops: marketing slot is its own"; exit 1; }
+  QUALITY_HOUR=0; ! quality_due || { echo "FAIL loops: the reply loop's day is unchanged"; exit 1; }
+  s=$(quality_secs_until "$(TZ=UTC date +%H)"); [ "$s" -gt 82800 ] && [ "$s" -le 86400 ] \
+    || { echo "FAIL loops: seconds until this hour again should be about a day ($s)"; exit 1; }
+  unset QUALITY_END_HOUR; quality_in_night || { echo "FAIL loops: no end hour, always night"; exit 1; }
+  h=$((10#$(TZ=UTC date +%H)))
+  QUALITY_HOUR=$h QUALITY_END_HOUR=$(( (h + 1) % 24 )); quality_in_night || { echo "FAIL loops: inside the night"; exit 1; }
+  QUALITY_HOUR=$(( (h + 1) % 24 )) QUALITY_END_HOUR=$(( (h + 2) % 24 )); ! quality_in_night || { echo "FAIL loops: outside the night"; exit 1; }
+) || exit 1
+echo "ok   named quality loops: keys, state, slot, night"
+
+# one reading round per loop, offline (read mode exits before any gh call): the reply
+# loop keeps its files, branch and prompt; the marketing loop writes only under its own
+fake="$tmp/fakebin"; mkdir -p "$fake"
+if ! command -v flock >/dev/null 2>&1; then   # BSD/macOS: a shim with the same -n semantics
+  cat >"$fake/flock" <<'EOF'
+#!/usr/bin/env python3
+import fcntl, sys
+try: fcntl.flock(int(sys.argv[-1]), fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError: sys.exit(1)
+EOF
+  chmod +x "$fake/flock"
+fi
+make_conf always "QUALITY_TZ=UTC
+QUALITY_CMD='printf \"%s\" \"\$QUALITY_PROMPT\" >\"\$QUALITY_REPORT.prompt\"; echo \"\$QUALITY_LOOP|\${QUALITY_PASS_MODE:-}|\${KASBLY_REVIEW_API_KEY:-}|\$QUALITY_BRANCH\" >\"\$QUALITY_REPORT.env\"; printf \"read\\\\n\\\\nNOTHING LEFT\\\\n\" >\"\$QUALITY_REPORT\"'
+QUALITY_MARKETING_PIPELINE_DOC=docs/marketing.md QUALITY_MARKETING_WORKSPACE=shop QUALITY_MARKETING_PASS_MODE=PR
+QUALITY_MARKETING_EXPORT='KASBLY_REVIEW_API_KEY'
+KASBLY_REVIEW_API_KEY=placeholder-key REPO_DIR=$tmp/norepo" 3
+rm -rf "$tmp/state/quality" "$tmp/state/quality-marketing" "$tmp/state/prompts"
+cp -R examples "$tmp/examples"
+PATH="$fake:$PATH" bash bin/quality.sh --read >/dev/null
+PATH="$fake:$PATH" bash bin/quality.sh --loop marketing --read >/dev/null
+q="$tmp/state/quality" m="$tmp/state/quality-marketing" d=$(TZ=UTC date +%F)
+grep -q ' finished, nothing left$' "$q/read-last" && grep -q ' finished, nothing left$' "$m/read-last" \
+  || { echo "FAIL read: each loop records its own round"; exit 1; }
+renv=$(cat "$q"/report-"$d"-read-*.md.env) menv=$(cat "$m"/report-"$d"-read-*.md.env)
+[[ "$renv" == "||"*"|quality/$d-read-"* ]] || [[ "$renv" == "reply||"*"|quality/$d-read-"* ]] \
+  || { echo "FAIL read: reply branch or env changed: $renv"; exit 1; }
+[[ "$renv" != *placeholder-key* ]] || { echo "FAIL read: a marketing key reached the reply session"; exit 1; }
+[[ "$menv" == "marketing|READ|placeholder-key|marketing-quality/$d-read-"* ]] \
+  || { echo "FAIL read: marketing round should be READ, keyed, on its own branch: $menv"; exit 1; }
+[ -f "$tmp/state/prompts/quality-read.sent.md" ] && [ -f "$tmp/state/prompts/quality-marketing-read.sent.md" ] \
+  || { echo "FAIL read: sent prompts per loop"; exit 1; }
+grep -q '^READING ROUND' "$tmp/state/prompts/quality-read.sent.md" \
+  || { echo "FAIL read: the reply round still appends the reading prompt"; exit 1; }
+! grep -q 'READING ROUND' "$tmp/state/prompts/quality-marketing-read.sent.md" \
+  && grep -q '^Mode: READ$' "$tmp/state/prompts/quality-marketing-read.sent.md" \
+  && grep -q 'Read `docs/marketing.md`' "$tmp/state/prompts/quality-marketing-read.sent.md" \
+  && grep -q '`shop` workspace' "$tmp/state/prompts/quality-marketing-read.sent.md" \
+  || { echo "FAIL read: marketing prompt rendering"; exit 1; }
+! grep -rq placeholder-key "$tmp/state/prompts" || { echo "FAIL read: a key was written into a sent prompt"; exit 1; }
+[ ! -e "$m/day" ] && [ ! -e "$q/day" ] || { echo "FAIL read: a reading round claimed a day"; exit 1; }
+echo "ok   reading round per loop: own state, branch, prompt and keys"
+
+# the marketing loop never runs beside the reply loop: it waits on the reply lock
+exec 7>"$q/run.lock"; PATH="$fake:$PATH" flock -n 7
+PATH="$fake:$PATH" bash bin/quality.sh --loop marketing --read | grep -q 'the reply pass is running' \
+  || { echo "FAIL lock: marketing should wait while the reply loop holds its lock"; exit 1; }
+grep -q ' busy$' "$m/read-last" || { echo "FAIL lock: a skipped round reads as busy"; exit 1; }
+exec 7>&-
+echo "ok   marketing waits for the reply loop's lock"
+
+# the timer: the marketing pass waits for a due reply pass inside the night, runs once the
+# reply pass has run, and is READ only after the night or after a reply pass that was cut
+tick_conf() { # $1 = extra conf lines
+  make_conf always "QUALITY_TZ=UTC QUALITY_HOUR=0 QUALITY_ENABLED=true REPO_DIR=$tmp/norepo
+QUALITY_MARKETING_ENABLED=true QUALITY_MARKETING_PASS_MODE=PR QUALITY_MARKETING_WORKSPACE=shop
+QUALITY_CMD='echo \"\$QUALITY_PASS_MODE\" >\"\$QUALITY_REPORT\"'
+$1" 3
+  rm -rf "$q" "$m"; mkdir -p "$q"
+}
+mtick() { PATH="$fake:$PATH" GH_REPO=x/y QUALITY_LOOP=marketing bash bin/quality.sh tick 2>/dev/null </dev/null; }
+tick_conf ""
+out=$(mtick)
+grep -q 'the reply pass has not run yet today' <<<"$out" && [ ! -e "$m/day" ] \
+  || { echo "FAIL timer: marketing should wait for a due reply pass ($out)"; exit 1; }
+tick_conf ""; echo "$d" >"$q/day"; mtick >/dev/null
+[ "$(cat "$m/day" 2>/dev/null)" = "$d" ] && [ "$(cat "$m/report-$d.md")" = PR ] \
+  || { echo "FAIL timer: after the reply pass, marketing runs in its own mode"; exit 1; }
+tick_conf ""; echo "$d" >"$q/day"; echo "$d" >"$q/capped"; mtick >/dev/null
+[ "$(cat "$m/report-$d.md" 2>/dev/null)" = READ ] \
+  || { echo "FAIL timer: after a reply pass cut at the end hour, marketing is READ only"; exit 1; }
+h=$((10#$(TZ=UTC date +%H)))
+if [ "$h" -gt 0 ]; then   # the night [0, h) has ended
+  tick_conf "QUALITY_END_HOUR=$h"; mtick >/dev/null
+  [ "$(cat "$m/report-$d.md" 2>/dev/null)" = READ ] \
+    || { echo "FAIL timer: after the night, marketing stops waiting and runs READ only"; exit 1; }
+fi
+echo "ok   the timer runs the marketing pass after the reply pass"
+
+# today's cron line with only the reply loop configured: nothing else runs or appears
+make_conf always "QUALITY_TZ=UTC REPO_DIR=$tmp/norepo" 3
+rm -rf "$q" "$m"
+PATH="$fake:$PATH" bash bin/quality.sh tick </dev/null >/dev/null \
+  && [ -d "$q" ] && [ ! -e "$q/day" ] && [ ! -e "$m" ] \
+  || { echo "FAIL timer: a disabled reply loop alone should do nothing, and no marketing state"; exit 1; }
+echo "ok   tick with the defaults behaves as before"
+
+# --loop anywhere on the line picks the loop: "--read --loop marketing" is a marketing round
+make_conf always "QUALITY_TZ=UTC REPO_DIR=$tmp/norepo QUALITY_CMD='echo x >\"\$QUALITY_REPORT\"'" 3
+rm -rf "$q" "$m"
+PATH="$fake:$PATH" bash bin/quality.sh --read --loop marketing </dev/null >/dev/null
+[ -s "$m/read-last" ] && [ ! -e "$q/read-last" ] \
+  || { echo "FAIL args: --loop after the mode should still pick the loop"; exit 1; }
+echo "ok   --loop anywhere on the line"
+
 # cost-log: a command naming several engines is attributed by the model, not the first name
 mkdir -p "$tmp/codex/sessions/2026/12/17"
 echo '{"payload":{"info":{"total_token_usage":{"input_tokens":100,"cached_input_tokens":40,"output_tokens":7}}}}' \

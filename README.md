@@ -45,7 +45,7 @@ and every agent-specific behavior is a shell command in one config file.
 | **pace** | `issue-pilot-pace.timer` (hourly) | Writes each lane's concurrency to `state/lane-<id>.concurrency`: `always` lanes get their fixed number, `window` lanes follow their account's burn line, and the server's resource budget is split across lanes by pace headroom. |
 | **promote** | `issue-pilot-promote.timer` (hourly) | Counts commits waiting on `BASE_BRANCH`; past `PROMOTE_AFTER_COMMITS`, releases them to production in verified rounds. |
 | **campaign** | `issue-pilot-campaign.timer` (every 2 h) | If a campaign is active and its issues are nearly drained, runs a gap analysis against the goal and files what is missing. |
-| **quality** | `issue-pilot-quality.timer` (hourly check, runs once a day) | Runs the repo's own AI-reply quality pipeline and opens one PR for a person to review. |
+| **quality** | `issue-pilot-quality.timer` (hourly check, runs once a day) | Runs the repo's own AI-reply quality pipeline and opens one PR for a person to review; then any further quality loop (`QUALITY_LOOPS`, e.g. the marketing design check). |
 | **status** | `issue-pilot-status.timer` (5 min) + `issue-pilot-web.service` | Refreshes `web/status.json` and serves the panel with its write API. |
 
 ## Install
@@ -90,7 +90,7 @@ Cloned somewhere other than `/opt/issue-pilot`? Update the paths in the unit fil
 | `issue-pilot promote [--now]` | run the release check once; `--now` skips the enabled/threshold gates |
 | `issue-pilot announce [--dry-run]` | post (or preview) the release note for commits shipped since the last one |
 | `issue-pilot campaign set "<goal>" \| pause \| resume \| done \| status \| tick` | drive the goal loop |
-| `issue-pilot quality [--now \| after-release]` | run today's quality pass if due; `--now` runs one regardless; `after-release` runs `QUALITY_AFTER_RELEASE_CMD` |
+| `issue-pilot quality [--loop <name>] [--now \| --read \| --catch-up \| after-release]` | run today's quality passes if due (every loop in `QUALITY_LOOPS`, in order); `--now` runs one regardless; `--read` / `--catch-up` run reading rounds; `--loop` picks a loop (default `reply`); `after-release` runs `QUALITY_AFTER_RELEASE_CMD` |
 | `issue-pilot dispatch` | the dispatcher loop in the foreground (what systemd runs) |
 | `issue-pilot version` | package version |
 
@@ -291,6 +291,40 @@ each pass strips `READY_LABEL` from any that carries it. After each
 verified promotion, `QUALITY_AFTER_RELEASE_CMD` runs (for example: wait for the
 deploy, apply the changed content, republish the tests people rate). The panel's
 Quality view shows the last pass, its PR, the open decisions, and has Run now.
+
+### More loops: the marketing design check
+
+`QUALITY_LOOPS` (default `reply marketing`) names the loops the same hourly timer runs, in
+order. The reply loop above keeps its keys and `state/quality/`. Each other loop reads
+`QUALITY_<LOOP>_<KEY>` (CMD, MODEL, EFFORT, USES_CLAUDE and ASSIGNEE fall back to the reply
+loop's) and has its own state dir (`state/quality-<loop>/`: `run.lock`, `day`,
+`findings.md`, reports), branch prefix (`<loop>-quality/<date>`), prompt
+(`examples/<loop>-quality.md`) and hour. It is off until `QUALITY_<LOOP>_ENABLED=true`.
+
+A loop after the reply loop starts only once the reply pass has finished, and holds the
+reply loop's lock while it runs, so the two never run side by side on the same model quota.
+`QUALITY_END_HOUR` (e.g. `7`) ends the night: a timer-started reply pass is cut there, a
+later loop stops waiting for a reply pass that never started, and a loop whose pass starts
+after the night (or after a reply pass that was cut) runs in `READ` mode only and leaves
+fixes for the next night.
+
+The marketing loop ([examples/marketing-quality.md](examples/marketing-quality.md)) runs the
+repo's marketing pipeline (`QUALITY_MARKETING_PIPELINE_DOC`) for one workspace
+(`QUALITY_MARKETING_WORKSPACE`) in `QUALITY_MARKETING_PASS_MODE`: `READ` (the default:
+collect, check, publish the checks, report; no code change, no PR) or `PR` (also fix, in one
+PR from `marketing-quality/<date>` for a person to merge). Its "needs you" items stay in its
+report and in the checks it publishes; it files no issues. Its session needs the keys named
+in `QUALITY_MARKETING_EXPORT`, exported to that session only:
+
+| Key | Needed for |
+|---|---|
+| `KASBLY_REVIEW_API_URL` | the API the checks are published to |
+| `KASBLY_REVIEW_API_KEY` | the workspace's own key; without it the pass publishes with `--dry-run` and lists the file for review |
+| `TYPESAFE_API_KEY` | optional second-opinion picture check; without it the pass skips that check and says so |
+
+Run one by hand with `issue-pilot quality --loop marketing --now`; `--read` runs one `READ`
+pass that publishes (its checks are what moves it on), `--catch-up` repeats it until the
+report ends in `NOTHING LEFT`. The panel's Quality view still shows the reply loop only.
 
 ## The panel — mission desk
 

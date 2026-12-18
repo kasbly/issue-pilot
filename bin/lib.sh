@@ -66,20 +66,50 @@ announce_next() {
   else ann_date -d "$slot" +%s; fi   # later this week (today, if it is the day)
 }
 
-# --- daily quality pass (bin/quality.sh) ----------------------------------------
-# The slot is QUALITY_HOUR (0-23) in QUALITY_TZ; state/quality/day holds the date run.
+# --- nightly quality loops (bin/quality.sh) ------------------------------------
+# Named loops, run in QUALITY_LOOPS order. "reply" is the original AI-reply pass and
+# keeps its keys (QUALITY_HOUR, QUALITY_PROMPT_FILE, ...) and its state/quality/ dir.
+# Another loop, e.g. "marketing", reads QUALITY_MARKETING_<KEY> and keeps its state in
+# state/quality-marketing/. Every slot is an hour (0-23) in QUALITY_TZ; <dir>/day holds
+# the date the loop's pass last started.
 quality_date() { env ${QUALITY_TZ:+TZ=$QUALITY_TZ} date "$@"; }
-# quality_due: 0 once today's slot has passed and today's pass has not been started
-quality_due() {
-  [ "$(cat "$STATE_DIR/quality/day" 2>/dev/null)" != "$(quality_date +%F)" ] &&
-    [ "$((10#$(quality_date +%H)))" -ge "${QUALITY_HOUR:-3}" ]
+quality_loops() { echo "${QUALITY_LOOPS:-reply marketing}"; }
+# quality_get LOOP KEY [default]: QUALITY_<KEY> for reply, QUALITY_<LOOP>_<KEY> otherwise
+quality_get() {
+  local v="QUALITY_$2"
+  if [ "${1:-reply}" != reply ]; then v=$(tr 'a-z-' 'A-Z_' <<<"$1"); v="QUALITY_${v}_$2"; fi
+  echo "${!v:-${3:-}}"
 }
-# quality_next: epoch of the next slot that has not run (now, when one is due)
+quality_dir() { if [ "${1:-reply}" = reply ]; then echo "$STATE_DIR/quality"; else echo "$STATE_DIR/quality-$1"; fi; }
+quality_hour() { quality_get "${1:-reply}" HOUR "${QUALITY_HOUR:-3}"; }
+# quality_due [LOOP]: 0 once today's slot has passed and today's pass has not been started
+quality_due() {
+  [ "$(cat "$(quality_dir "${1:-reply}")/day" 2>/dev/null)" != "$(quality_date +%F)" ] &&
+    [ "$((10#$(quality_date +%H)))" -ge "$(quality_hour "${1:-reply}")" ]
+}
+# quality_next [LOOP]: epoch of the next slot that has not run (now, when one is due)
 quality_next() {
-  local slot="${QUALITY_HOUR:-3}:00"
-  if quality_due; then date +%s
-  elif [ "$(cat "$STATE_DIR/quality/day" 2>/dev/null)" = "$(quality_date +%F)" ]; then quality_date -d "tomorrow $slot" +%s
+  local slot; slot="$(quality_hour "${1:-reply}"):00"
+  if quality_due "${1:-reply}"; then date +%s
+  elif [ "$(cat "$(quality_dir "${1:-reply}")/day" 2>/dev/null)" = "$(quality_date +%F)" ]; then quality_date -d "tomorrow $slot" +%s
   else quality_date -d "today $slot" +%s; fi
+}
+# The night ends at QUALITY_END_HOUR (unset: no end). A timer-started reply pass is cut
+# there, so the loops after it still get the night.
+# quality_secs_until HOUR: seconds until the next HOUR:00 in QUALITY_TZ (portable: no date -d)
+quality_secs_until() {
+  local h m s left
+  read -r h m s < <(quality_date '+%H %M %S')
+  left=$(( 10#$1 * 3600 - (10#$h * 3600 + 10#$m * 60 + 10#$s) ))
+  [ "$left" -gt 0 ] || left=$((left + 86400))
+  echo "$left"
+}
+# quality_in_night: 0 while the hour is in [QUALITY_HOUR, QUALITY_END_HOUR); always 0 with no end
+quality_in_night() {
+  [ -n "${QUALITY_END_HOUR:-}" ] || return 0
+  local h b e; h=$((10#$(quality_date +%H))) b=$((10#$(quality_hour reply))) e=$((10#$QUALITY_END_HOUR))
+  if [ "$b" -lt "$e" ]; then [ "$h" -ge "$b" ] && [ "$h" -lt "$e" ]
+  else [ "$h" -ge "$b" ] || [ "$h" -lt "$e" ]; fi
 }
 
 # credit_left CREDENTIALS_FILE: prints the dollars of included credit still backing
