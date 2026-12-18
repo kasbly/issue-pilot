@@ -24,7 +24,7 @@ Usage: issue-pilot <command> [args]
   promote       run the release check once (--now forces past the gates)
   announce      post the release note for commits shipped since the last one (--dry-run previews)
   campaign      set "<goal>" | pause | resume | done | status | tick
-  quality       run the daily quality pass if due (--now forces one; after-release)
+  quality       run the nightly quality passes if due (--loop <name>; --now forces one; --read; --catch-up; after-release)
   dispatch      run the dispatcher loop in the foreground (systemd runs this)
   version       print the package version
 

@@ -234,7 +234,7 @@ CAMPAIGN_MIN_OPEN=3                  # re-analyze only when open campaign issues
 #CAMPAIGN_LOGIN_PASSWORD=""
 CAMPAIGN_CMD='claude -p "$(envsubst < examples/campaign.md)" --model opus --effort high --dangerously-skip-permissions'
 
-# --- Quality (daily AI-reply quality pass) ---
+# --- Quality (daily AI-reply quality pass: the "reply" loop) ---
 # Once a day one agent session follows the repo's own quality pipeline document
 # (QUALITY_PIPELINE_DOC, a path inside the repo): collect reports, judge them, write a
 # failing test for each real problem, fix it at the source, prove it, and open ONE PR
@@ -268,6 +268,46 @@ QUALITY_CMD='codex exec -m "$QUALITY_MODEL" -c model_reasoning_effort="$QUALITY_
 # content the merged PRs changed, republish the tests people rate. It must wait for
 # the deploy itself — promotion ends at the merge.
 #QUALITY_AFTER_RELEASE_CMD=''
+# The night ends at this hour (0-23, in QUALITY_TZ): a pass the timer started is cut
+# there (`timeout`), so the loops after it still get the night. Unset: no cut. "Run now",
+# reading rounds and a pass that starts after the night (deferred past this hour) are
+# never cut. Read in QUALITY_TZ, like QUALITY_HOUR: set the two together.
+#QUALITY_END_HOUR=7
+
+# --- More quality loops (optional): QUALITY_LOOPS, run in order by the same timer ---
+# Each loop after "reply" runs its own prompt, examples/<loop>-quality.md by default, and
+# keeps its own state in state/quality-<loop>/ (run.lock, day, findings.md, reports). It
+# starts only after the reply loop's pass has finished, holds the reply loop's lock while
+# it runs (never side by side: both use the same model quota), and stops waiting for a
+# reply pass that never started once QUALITY_END_HOUR has passed. Its keys are
+# QUALITY_<LOOP>_<KEY>; CMD, MODEL, EFFORT, USES_CLAUDE and ASSIGNEE fall back to the
+# reply loop's. Manual runs: `issue-pilot quality --loop marketing --now` (or --read,
+# --catch-up).
+#QUALITY_LOOPS="reply marketing"
+# Marketing design-quality pass: what merchants did with the designs, checked and
+# published to the product's Quality page. See examples/marketing-quality.md.
+QUALITY_MARKETING_ENABLED=false
+#QUALITY_MARKETING_HOUR=3                # default QUALITY_HOUR; it waits for the reply pass anyway
+#QUALITY_MARKETING_PIPELINE_DOC="packages/ai/promptfoo/MARKETING_QUALITY_PIPELINE_PROMPT.md"
+#QUALITY_MARKETING_WORKSPACE="dokanmazad"
+# READ: collect, check, publish, report — no code change, no PR. PR: also fix, in one PR
+# from marketing-quality/<date>. Keep READ until a person has reviewed a week of checks.
+# A pass that starts after the reply pass ran past QUALITY_END_HOUR is READ either way.
+#QUALITY_MARKETING_PASS_MODE=READ
+#QUALITY_MARKETING_BRANCH_PREFIX="marketing-quality"
+#QUALITY_MARKETING_PROMPT_FILE="examples/marketing-quality.md"
+#QUALITY_MARKETING_PROMPT_EXTRA="quality-site.md"  # not inherited: name it here if it applies
+# Its "needs you" items go into its report and the checks it publishes, never into
+# issues; set a label only for a prompt of your own that files them.
+#QUALITY_MARKETING_LABEL=""
+#QUALITY_MARKETING_MODEL="opus"          # default QUALITY_MODEL
+#QUALITY_MARKETING_CMD='claude -p "$QUALITY_PROMPT" --model "$QUALITY_MODEL" --dangerously-skip-permissions'
+# Conf keys exported to this loop's session only (never to the reply loop's). Set them
+# below, with your own values; the loop never prints them.
+#QUALITY_MARKETING_EXPORT="KASBLY_REVIEW_API_URL KASBLY_REVIEW_API_KEY TYPESAFE_API_KEY"
+#KASBLY_REVIEW_API_URL="https://api.example.com/api"  # where the checks are published
+#KASBLY_REVIEW_API_KEY="<the workspace's own API key>" # one workspace per key; unset: the pass publishes with --dry-run
+#TYPESAFE_API_KEY="<optional>"                         # optional second-opinion picture check; unset: skipped
 
 # --- Promote (release loop: BASE_BRANCH → STAGING_BRANCH → PROD_BRANCH) ---
 # When enough commits have piled up on BASE_BRANCH, one strong agent session
