@@ -312,6 +312,27 @@ the receipt schema and PR head. Test outcomes and decision references are
 worker attestations. No automatic merge. Run the cross-repo simulation with
 `QUALITY_TEST_QUEUE=/absolute/path/to/quality-night.mjs bash test.sh`.
 
+### Time-limited workspace review
+
+The optional `quality-workspaces-v1/` site directory enables rotation on timer
+ticks only. Deploy `bin/quality-workspaces.sh` alongside the runner. Stage the
+directory privately and install it last. Include these files in the directory.
+
+- The reviewed product roster `quality-workspaces.json`, `WORKSPACE_QUALITY.md`
+  and its `quality-{inbox,workspace,ledger,jev,redaction,change,trial}.mjs` modules
+  from the product's promptfoo tree.
+- `examples/quality-workspace.md` as `site.md` and `bin/quality-case.sh` as an
+  executable `quality-case.sh`. The latter uses the private evaluation site's
+  own helper, port 3003 and the isolated evaluation copy.
+
+Each enabled root has a separate SQLite ledger, branch, report and retry clock.
+One verified batch yields to the next eligible root under the same refresh
+interlock. Dates use Asia/Riyadh with an exclusive end. Expiration stops new
+batches and preserves the last checkpoint. Moving the optional directory aside
+between passes restores the pack-only schedule. The site roster remains the
+scheduler's allowlist even after the product switches to the merged tools.
+Never include credentials, output logs or data snapshots in the bundle.
+
 ### Private review mode
 
 Set `QUALITY_PRIVATE_REVIEW=true` in the operator config to pin this policy.
