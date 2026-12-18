@@ -50,6 +50,8 @@ for file in "${files[@]}"; do
   ok=$(jq -er --arg id "$slug-$name" '
     .results.results | if length==1 and .[0].vars.scenario_id==$id and
       (.[0].success|type=="boolean") and (.[0].success or .[0].failureReason==1) and
+      (.[0].gradingResult.componentResults|length>0) and
+      (all(.[0].gradingResult.componentResults[]; ((.reason // "")|test("Custom function threw error|Assertion aggregation error|Scoring function error";"i")|not))) and
       (.[0].response.output|fromjson|(.runs|length)>0 and .summary.errors==[])
       then (.[0].success|tostring) else error("incomplete scenario") end' "$result" 2>/dev/null)
   jq --arg name "$name" --argjson ok "$ok" '.[$name]=$ok' "$run/summary.json" >"$run/next"
