@@ -4,6 +4,7 @@ set -euo pipefail
 set +x
 umask 077
 slug=$1 tenant=$2 test_name=$3
+case "${4:-}" in ''|--queue) ;; *) exit 1 ;; esac
 pilot=$(cd "$(dirname "$0")" && pwd)
 day=$(TZ=Asia/Riyadh date +%F)
 jq -e --arg slug "$slug" --arg id "$tenant" --arg day "$day" '
@@ -57,4 +58,11 @@ for file in "${files[@]}"; do
   jq --arg name "$name" --argjson ok "$ok" '.[$name]=$ok' "$run/summary.json" >"$run/next"
   mv "$run/next" "$run/summary.json"
 done
+# A private trial calls the same helper without --queue. Only a completed
+# scheduled check publishes its immutable identity to the local outbox.
+if [ "${4:-}" = --queue ]; then
+  jq -n --arg workspace "$slug" --arg tenantId "$tenant" --arg runAt "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" \
+    '{workspace:$workspace,tenantId:$tenantId,runAt:$runAt}' >"$run/target.tmp"
+  mv "$run/target.tmp" "$run/review-target.json"
+fi
 cat "$run/summary.json"

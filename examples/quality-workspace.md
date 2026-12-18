@@ -11,8 +11,12 @@ the shared publishing path or production access. Install with pnpm install
 scenario checks. Do not stop any other API. Never open private results or logs.
 From packages/ai define
 quality_inbox() { node --env-file=../../.env --import tsx "$QUALITY_WORKSPACE_TOOLS/quality-inbox.mjs" --tenant "$QUALITY_WORKSPACE" "$@"; }
-quality_cases() { /opt/issue-pilot/quality-workspaces-v1/quality-case.sh "$QUALITY_WORKSPACE" "$QUALITY_TENANT_ID" "$1"; }
-Run quality_inbox profile before either helper. Never use another workspace's
-result publishing credentials. There is no authorized production publisher in
-this workspace lane. Preserve review results privately and record a publish
-retry for pending dashboard publications. Never claim a card was published.
+quality_cases() { /opt/issue-pilot/quality-workspaces-v1/quality-case.sh "$QUALITY_WORKSPACE" "$QUALITY_TENANT_ID" "$1" --queue; }
+Run quality_inbox profile before either helper. Use quality_cases for completed
+synthetic checks. The site publisher collects the newest completed result per
+test independently. Private trials are never queued. Only the publisher can
+access its own credential. Never publish through a different workspace.
+The workspace's run directory under the persistent quality-pipeline/runs
+tree holds a published-<test-id>.json receipt after the API confirms a write.
+Check only receipts, scoped by the assigned workspace and test. Pending delivery
+is a publish retry. Never report a queued result as delivered.
