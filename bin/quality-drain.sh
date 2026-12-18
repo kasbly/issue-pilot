@@ -1,0 +1,126 @@
+# Sourced by quality.sh inside the existing exclusive lock. Only for sites
+# with the durable nightly protocol. A timer tick resumes an incomplete slot.
+mkdir -p "$QUALITY_BATCH_DIR" "$STATE_DIR/prompts" "$(dirname "$QUALITY_DB")"
+suffix="${QUALITY_PROMPT#"$base_prompt"}"
+daily="$QDIR/report-$today.md"
+queue() {
+  node --no-warnings "$QUALITY_QUEUE" "$@" --day "$today" --db "$QUALITY_DB"
+}
+write_slot() {
+  printf '%s %s\n' "$today" "$1" >"$QDIR/open-slot.tmp"
+  mv "$QDIR/open-slot.tmp" "$QDIR/open-slot"
+}
+observe_pr() {
+  # Never accept a fork, different target or an unpushed local commit as proof.
+  local candidates
+  candidates=$(timeout 2m gh pr list -R "$GH_REPO" --head "$branch" --base "$BASE_BRANCH" --state all \
+    --json number,state,url,headRefOid,isCrossRepository 2>/dev/null) || return 1
+  pr_info=$(jq -ce 'map(select(.isCrossRepository==false)) | sort_by(.number) | last // {}' <<<"$candidates") || return 1
+  pr=$(jq -r '.url // "-"' <<<"$pr_info")
+  pr_state=$(jq -r '.state // "NONE"' <<<"$pr_info")
+}
+summarize() {
+  local outcome="$1" now units
+  now=$(date +%s)
+  printf '%s %s 0 %s\n' "$now" "${pr:--}" "$outcome" >"$QDIR/last"
+  units=$(jq -s --arg prefix "$today-batch-" \
+    '[.[] | select(.kind=="quality" and ((.detail // "")|startswith($prefix))) | .tok] | if length>0 then add else null end' \
+    "$STATE_DIR/costs.jsonl" 2>/dev/null || echo null)
+  jq -r --arg phase "$outcome" --arg pr "${pr:--}" --arg units "$units" '
+    "# تقرير الجودة " + .day,
+    (if $phase=="finished" then "اكتملت المراجعة" else "العمل مستمر · " + $phase end),
+    "دفعات موثّقة " + (.batches|tostring),
+    "عناصر المشاكل والقرارات " + (.problems|tostring),
+    "عناصر أُصلحت في طلب دمج " + ((.totals.fixed//0)|tostring),
+    "مغطاة باختبار ناجح " + ((.totals.covered//0)|tostring),
+    "تحتاج قرار المالك " + ((.totals.owner//0)|tostring),
+    "عناصر مفتوحة " + (.pending|tostring) + " منها إعادة محاولة " + (.retries|tostring),
+    (if (.sync and .inventoried) then "اكتمل جرد المصادر" else "الجرد غير مكتمل" end),
+    "تشغيلات الاختبارات " + (.cost.tests|tostring),
+    "التكلفة المرصودة بالدولار · Jev " + (.cost.jevUsd|tostring) + " · التقييم " + (.cost.evalUsd|tostring),
+    "استهلاك وكيل الإصلاح بالرموز " + $units,
+    "التكلفة تخص الدفعات الموثّقة فقط. التكلفة الفعلية قد تشمل محاولات منقطعة.",
+    (if .cost.unknown then "بعض التكاليف غير متاحة" else empty end),
+    $pr' <<<"$snapshot" >"$daily.tmp"
+  mv "$daily.tmp" "$daily"
+  log "quality $today $outcome, pending $(jq -r .pending <<<"$snapshot")"
+}
+retry_slot() {
+  # Technical failure is a resumable state. Avoid repeated model calls while
+  # nothing changes. Other work bypasses this delay as long as progress is made.
+  local reason="$1" failures=0 delay
+  if [ -s "$QUALITY_BATCH_DIR/failures" ]; then failures=$(cat "$QUALITY_BATCH_DIR/failures"); fi
+  failures=$((failures+1))
+  echo "$failures" >"$QUALITY_BATCH_DIR/failures"
+  case "$failures" in 1) delay=900 ;; 2) delay=1800 ;; *) delay=3600 ;; esac
+  write_slot "$(( $(date +%s) + delay - 5 ))"
+  if [ -n "${snapshot:-}" ]; then summarize "retry $reason"; else echo "$(date +%s) - 0 retry $reason" >"$QDIR/last"; fi
+  if [ "$failures" -eq 1 ] && [ -n "${NOTIFY_CMD:-}" ]; then
+    MSG="issue-pilot: quality $today retrying automatically ($reason)" bash -c "$NOTIFY_CMD" || true
+  fi
+  exit 1
+}
+
+write_slot 0
+printf '%s\n' "$today" >"$QDIR/day.tmp"
+mv "$QDIR/day.tmp" "$QDIR/day"
+snapshot=$(queue status) || retry_slot ledger
+while :; do
+  paused && retry_slot paused
+  # If a worker crossed tomorrow's slot, allow its new snapshot to take over.
+  if quality_due; then log "quality: next daily slot due"; exit 0; fi
+  observe_pr || retry_slot github
+  if [ "$pr_state" = MERGED ] || [ "$pr_state" = CLOSED ]; then
+    # A reviewer may merge between batches. Never push to a closed PR.
+    n=2
+    while [ "$pr_state" = MERGED ] || [ "$pr_state" = CLOSED ]; do
+      branch="quality/$today-part-$n"; n=$((n+1))
+      observe_pr || retry_slot github
+    done
+    timeout 5m git -C "$REPO_DIR" fetch -q origin "$BASE_BRANCH" 2>/dev/null || retry_slot fetch
+  fi
+  start=$(date +%s)
+  dir=$(mktemp -d "$QUALITY_BATCH_DIR/$start.XXXXXXXX")
+  batch="${dir##*/}"
+  report="$dir/report.md"
+  export QUALITY_BRANCH="$branch" QUALITY_REPORT="$report" QUALITY_RECEIPT="$dir/receipt.json"
+  QUALITY_PROMPT=$(envsubst <"$template") || retry_slot template
+  QUALITY_PROMPT+="$suffix"
+  QUALITY_PROMPT+=$'\n'"Existing PR: $pr. Batch $batch. Read night status before starting."
+  export QUALITY_PROMPT
+  printf '%s\n' "$QUALITY_PROMPT" >"$STATE_DIR/prompts/quality.sent.md"
+  log "quality $today batch $batch starting"
+  success=true
+  timeout --kill-after=90s 4h bash -c "$QUALITY_CMD" 9>&- >/dev/null 2>&1 || success=false
+  bash "$PKG_DIR/bin/cost-log.sh" quality "$today-batch-$batch" "$start" "$QUALITY_CMD" "${QUALITY_MODEL:-}" || true
+  printf '%s %s %s success=%s\n' "$start" "$branch" "$batch" "$success" >>"$QDIR/quality.log"
+  previous=$(jq -r .progress <<<"$snapshot")
+  snapshot=$(queue status) || retry_slot ledger
+  [ "$success" = true ] || retry_slot agent
+  [ -s "$report" ] && [ -s "$QUALITY_RECEIPT" ] || retry_slot missing-receipt
+  grep -q '[^[:space:]]' "$report" || retry_slot blank-report
+  if grep -Eq '^[[:space:]]*BLOCKED[[:space:]]*$' "$report"; then retry_slot blocked; fi
+  observe_pr || retry_slot github
+  [ "$pr_state" != CLOSED ] || retry_slot closed
+  proof=(--head '' --pr '')
+  if [ "$pr_state" = OPEN ] || [ "$pr_state" = MERGED ]; then
+    proof=(--head "$(jq -r .headRefOid <<<"$pr_info")" --pr "$(jq -r .number <<<"$pr_info")")
+  fi
+  verified=$(queue finish --batch "$batch" "${proof[@]}" <"$QUALITY_RECEIPT") || retry_slot invalid-receipt
+  snapshot="$verified"
+  jq 'del(.items)' <<<"$snapshot" >"$dir/verified.json"
+  if jq -e .finished >/dev/null <<<"$snapshot"; then
+    summarize finished
+    rm -f "$QDIR/open-slot" "$QUALITY_BATCH_DIR/failures"
+    if [ "$pr_state" = OPEN ] && [ -n "${QUALITY_ASSIGNEE:-}" ]; then
+      gh pr edit "$pr" -R "$GH_REPO" --add-assignee "$QUALITY_ASSIGNEE" --add-reviewer "$QUALITY_ASSIGNEE" >/dev/null 2>&1 || log "quality: could not assign $pr"
+    fi
+    if [ -n "${NOTIFY_CMD:-}" ]; then
+      MSG="issue-pilot: quality $today finished, PR $pr, decisions $(jq -r '.totals.owner//0' <<<"$snapshot")" bash -c "$NOTIFY_CMD" || true
+    fi
+    break
+  fi
+  [ "$(jq -r .progress <<<"$snapshot")" != "$previous" ] || retry_slot no-progress
+  rm -f "$QUALITY_BATCH_DIR/failures"
+  summarize continuing
+done

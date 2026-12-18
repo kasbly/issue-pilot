@@ -292,6 +292,26 @@ verified promotion, `QUALITY_AFTER_RELEASE_CMD` runs (for example: wait for the
 deploy, apply the changed content, republish the tests people rate). The panel's
 Quality view shows the last pass, its PR, the open decisions, and has Run now.
 
+### Continuous nightly review (private sites on dev)
+
+Install the two quality scripts and the quality-drain template. A directory
+named `quality-drain-v1` next to bin opts in. Provide the product's tested
+`quality-night.mjs` there and an `inbox.path` with the absolute persistent
+SQLite path for the enabled workspace. While the product PR is pending,
+include its marked pipeline document with an absolute inbox command and the
+inbox, ledger, redaction and Jev modules. After merge the document and inbox
+come from dev. Keep the installed queue CLI compatible with the product.
+
+Install both optional drop-ins from systemd for a Riyadh 03:00 slot with
+quarter-hour recovery checks. The existing lock serializes batches. Each
+worker gets up to four hours. Successful progress starts the next batch
+immediately. Failures retry after 15, 30 then 60 minutes at the next tick.
+The next day inherits unresolved work. Keep the private ledger and
+`state/quality/batches` across restarts. The scheduler verifies the queue,
+the receipt schema and PR head. Test outcomes and decision references are
+worker attestations. No automatic merge. Run the cross-repo simulation with
+`QUALITY_TEST_QUEUE=/absolute/path/to/quality-night.mjs bash test.sh`.
+
 ### Private review mode
 
 Set `QUALITY_PRIVATE_REVIEW=true` in the operator config to pin this policy.

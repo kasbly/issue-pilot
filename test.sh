@@ -257,6 +257,7 @@ SITE
   echo 'Use Jev' > "$tmp/site.md"
   if bash bin/quality.sh --now; then exit 1; fi
   test "$(wc -l < "$tmp/launched")" -eq 7
+  if [ -n "${QUALITY_TEST_QUEUE:-}" ]; then . tests/quality-drain.sh; fi
 )
 echo "ok   private quality runner, preflight recovery and catch-up"
 

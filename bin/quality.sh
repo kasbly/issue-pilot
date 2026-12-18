@@ -53,6 +53,15 @@ if [ "${1:-}" = "--catch-up" ]; then
   exit 0
 fi
 mode=pass
+drain_dir="$PKG_DIR/quality-drain-v1"
+drain=false
+if [ -d "$drain_dir" ]; then
+  drain=true
+  if [ -f "$QDIR/open-slot" ] && [ "${1:-tick}" = --read ]; then
+    log "quality repair queue pending; manual reading deferred"
+    exit 1
+  fi
+fi
 [ "${1:-}" = "--read" ] && mode=read
 
 exec 9>"$QDIR/run.lock"
@@ -66,7 +75,16 @@ today=$(quality_date +%F)
 if [ "${1:-tick}" != "--now" ] && [ "$mode" = pass ]; then
   paused && { log "system paused — quality pass skipped"; exit 0; }
   [ "${QUALITY_ENABLED:-false}" = "true" ] || exit 0
-  quality_due || exit 0
+  if [ "$drain" = true ] && [ -s "$QDIR/open-slot" ]; then
+    read -r slot resume <"$QDIR/open-slot"
+    [[ "$slot" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && "$resume" =~ ^[0-9]+$ ]] || exit 1
+    if ! quality_due; then
+      [ "$(date +%s)" -ge "$resume" ] || exit 0
+      today="$slot"
+    fi
+  else
+    quality_due || exit 0
+  fi
 fi
 
 # the pace gate follows the model, as for promote/campaign: a Claude model bills a
@@ -132,6 +150,18 @@ if [ -n "$QUALITY_PIPELINE_DOC" ]; then
     private=true
   fi
 fi
+# A site may install a versioned repair bundle while its product PR is pending.
+# Switch to the merged instructions and protocol as soon as both are present.
+if [ "$drain" = true ]; then
+  [ "$BASE_BRANCH" = dev ] && [ "$private" = true ] || preflight_failed drain-policy
+  if ! grep -Fxq '<!-- issue-pilot: quality-drain-v1 -->' <<<"${doc:-}"; then
+    export QUALITY_PIPELINE_DOC="$drain_dir/QUALITY_PIPELINE_PROMPT.md"
+    grep -Fxq '<!-- issue-pilot: quality-drain-v1 -->' "$QUALITY_PIPELINE_DOC" || preflight_failed drain-document
+    for module in inbox ledger jev redaction; do
+      [ -s "$drain_dir/quality-$module.mjs" ] || preflight_failed drain-bundle
+    done
+  fi
+fi
 case "$private" in
   true)
     export QUALITY_DECISION_RULE="Use dashboard decision cards only. Never create or change GitHub issues."
@@ -146,8 +176,18 @@ case "$private" in
   *) preflight_failed policy ;;
 esac
 template="${QUALITY_PROMPT_FILE:-$PKG_DIR/examples/quality.md}"
+if [ "$drain" = true ] && [ "$mode" = pass ]; then
+  template="$PKG_DIR/examples/quality-drain.md"
+  export QUALITY_DAY="$today" QUALITY_QUEUE="$drain_dir/quality-night.mjs"
+  export QUALITY_BATCH_DIR="$QDIR/batches/$today"
+  QUALITY_DB=$(cat "$drain_dir/inbox.path") || preflight_failed drain-ledger
+  [[ "$QUALITY_DB" =~ ^/[a-zA-Z0-9_./-]+[.]sqlite$ ]] || preflight_failed drain-ledger
+  export QUALITY_DB
+  [ -s "$QUALITY_QUEUE" ] && [ -s "$PKG_DIR/bin/quality-drain.sh" ] || preflight_failed drain-tools
+fi
 QUALITY_PROMPT=$(envsubst <"$template") || preflight_failed template
 [ -n "$QUALITY_PROMPT" ] || preflight_failed template
+base_prompt="$QUALITY_PROMPT"
 if [ -n "${QUALITY_PROMPT_EXTRA:-}" ]; then
   [ -s "$QUALITY_PROMPT_EXTRA" ] || preflight_failed site
   extra=$(cat "$QUALITY_PROMPT_EXTRA") || preflight_failed site
@@ -158,6 +198,14 @@ if [ -n "${QUALITY_PROMPT_EXTRA:-}" ]; then
       skip && /^- Step 6 / {skip=0}
       !skip {sub(/and quoted customer messages exactly as they are[.]/, "and omit customer text."); print}
       END {if (skip) exit 1}' <<<"$extra") || preflight_failed site
+  fi
+  if [ "$drain" = true ]; then
+    # The former cleanup instruction would erase work after an interrupted batch.
+    extra=$(awk '/First clear what an earlier pass/ {skip=1; next}
+      skip && /^- / {skip=0}
+      !skip {print}
+      END {if (skip) exit 1}' <<<"$extra") || preflight_failed cleanup
+    if grep -Eq 'worktree (remove|prune)' <<<"$extra"; then preflight_failed cleanup; fi
   fi
   QUALITY_PROMPT+=$'\n\n'"$extra"
 fi
@@ -171,6 +219,11 @@ if [ "$private" = true ]; then
   [[ "$QUALITY_PROMPT" == *"$QUALITY_DECISION_RULE"* && "$QUALITY_PROMPT" == *"$QUALITY_BACKLOG_RULE"* ]] || preflight_failed policy
   if grep -Eiq 'jev|findings[.]md' <<<"$QUALITY_PROMPT"; then preflight_failed legacy; fi
   QUALITY_PROMPT+=$'\n\n''Private review. Only structured, non-identifying evidence may enter this session, reports or cards. Never retrieve or transmit private text. Classify only via the private inbox screen command. Only that command may send masked fields to Jev through OpenRouter. Never use a fallback, dump a request or expose credentials.'
+fi
+if [ "$drain" = true ] && [ "$mode" = pass ]; then
+  # Render anew per batch so report paths and the worker protocol cannot be stale.
+  . "$PKG_DIR/bin/quality-drain.sh"
+  exit 0
 fi
 export QUALITY_PROMPT
 mkdir -p "$STATE_DIR/prompts"
