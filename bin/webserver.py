@@ -4,6 +4,8 @@
 Bind it to a private/VPN interface only — the API changes configuration.
 Actions (POST /api/action, JSON body {"action": ..., ...}):
   system_pause / system_resume   stop/start the whole machine (state/paused)
+  feature_set      {id, on}  switch one feature on/off: scanner | workers | release |
+                            campaign | quality | tenant
   lane_toggle      {id}     enable/disable one agent lane (state/lane-<id>.disabled)
   scanner_toggle   {name}   add/remove a scanner in SCANNER_ROTATION (conf edit)
   scanner_run_next {name}   make the next refill run this scanner once
@@ -36,6 +38,11 @@ STATE = os.path.join(HOME, "state")
 
 def state_path(*parts):
     return os.path.join(STATE, *parts)
+
+
+# features switched by a conf key; scanner and workers use a state/<id>.off flag, so
+# the running dispatcher sees them at once
+FEATURE_KEYS = {"release": "PROMOTE_ENABLED", "quality": "QUALITY_ENABLED", "tenant": "ANNOUNCE_ENABLED"}
 
 
 def set_flag(path, on):
@@ -234,6 +241,25 @@ class Handler(SimpleHTTPRequestHandler):
                     kick("pace.sh")
                 refresh_status()
                 return self._reply(200, {"ok": True, "paused": on})
+            if action == "feature_set":
+                fid, on = req.get("id", ""), req.get("on")
+                if not isinstance(on, bool):
+                    return self._reply(400, {"error": "on must be true or false"})
+                if fid in ("scanner", "workers"):
+                    set_flag(state_path(fid + ".off"), not on)
+                elif fid in FEATURE_KEYS:
+                    conf_set(FEATURE_KEYS[fid], "true" if on else "false")
+                elif fid == "campaign":
+                    # resuming a finished campaign would restart it: only a live one switches
+                    with open(state_path("campaign/status")) as f:
+                        if f.read().strip() not in ("active", "paused"):
+                            return self._reply(400, {"error": "no campaign to switch"})
+                    if not campaign("resume" if on else "pause"):
+                        return self._reply(500, {"error": "campaign.sh failed"})
+                else:
+                    return self._reply(400, {"error": "unknown feature"})
+                refresh_status()
+                return self._reply(200, {"ok": True, "on": on})
             if action == "lane_toggle":
                 lane = req.get("id", "")
                 if not NAME_RE.match(lane):
@@ -361,7 +387,7 @@ class Handler(SimpleHTTPRequestHandler):
                     conf_set(key, value, quote=True)
                 elif key == "QUALITY_EFFORT" and value in EFFORTS:
                     conf_set(key, value, quote=True)
-                elif key in ("SCANNER_FALLBACK_ENABLED", "QUALITY_ENABLED") and value in ("true", "false"):
+                elif key == "SCANNER_FALLBACK_ENABLED" and value in ("true", "false"):
                     conf_set(key, value)
                 else:
                     return self._reply(400, {"error": "unknown or invalid setting"})

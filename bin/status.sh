@@ -396,6 +396,14 @@ resources=$(jq -n --argjson budget "${rb_budget:-0}" --arg load "${rb_load:-0}" 
 
 sys_paused=false; paused && sys_paused=true
 
+# the panel's per-feature switches; campaign is null when there is none to pause
+features=$(jq -n --argjson scanner "$(feature_off scanner && echo false || echo true)" \
+  --argjson workers "$(feature_off workers && echo false || echo true)" \
+  --arg release "${PROMOTE_ENABLED:-false}" --arg note "${ANNOUNCE_ENABLED:-false}" \
+  --arg quality "${QUALITY_ENABLED:-false}" --arg camp "$c_status" \
+  '{scanner:$scanner, workers:$workers, release:($release=="true"), tenant:($note=="true"),
+    quality:($quality=="true"), campaign:(if $camp=="active" then true elif $camp=="paused" then false else null end)}')
+
 # Claude account keys (CLAUDE_ACCOUNTS "name:dir ..."), for the per-scanner account chip
 claude_accounts=$(for e in ${CLAUDE_ACCOUNTS:-}; do echo "${e%%:*}"; done | jq -R . | jq -sc .)
 
@@ -455,7 +463,7 @@ codex_models='[]'
    | sort_by(.priority) | map(.slug)' "$STATE_DIR/codex-models.json" 2>/dev/null || echo '[]')
 
 join_json "${acc_rows[@]}" | jq \
-  --argjson gen "$now" --arg dispatch "$dispatch" --argjson paused "$sys_paused" \
+  --argjson gen "$now" --arg dispatch "$dispatch" --argjson paused "$sys_paused" --argjson features "$features" \
   --argjson resources "$resources" \
   --argjson workers "$(join_json "${proc_rows[@]}")" \
   --argjson lanes "$(join_json "${lane_rows[@]}")" \
@@ -464,7 +472,7 @@ join_json "${acc_rows[@]}" | jq \
   --argjson announce "$announce" --argjson claude_roles "$claude_roles" --argjson spend "$spend" --argjson clis "$clis" --argjson codex_models "$codex_models" --argjson claude_aliases "$claude_aliases" --argjson claude_accounts "$claude_accounts" \
   --argjson scanners "$(join_json "${scan_rows[@]}")" --argjson campaign "$campaign" --argjson quality "$quality" \
   --argjson prs "$(jq '[.[:8][] | {number,title,url,createdAt}]' <<<"$all_prs")" \
-  '{generated_at:$gen, dispatch:$dispatch, paused:$paused, accounts:., lanes:$lanes, workers:$workers,
+  '{generated_at:$gen, dispatch:$dispatch, paused:$paused, features:$features, accounts:., lanes:$lanes, workers:$workers,
     resources:$resources, refill:$refill, throughput:$throughput, promotion:$promotion,
     announce:$announce, claude_roles:$claude_roles, spend:$spend, clis:$clis, codex_models:$codex_models, claude_aliases:$claude_aliases, claude_accounts:$claude_accounts, scanners:$scanners, campaign:$campaign, quality:$quality, claimed:$claimed, recent_prs:$prs}' \
   >web/status.json.tmp && mv web/status.json.tmp web/status.json

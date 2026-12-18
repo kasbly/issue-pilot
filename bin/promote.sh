@@ -8,7 +8,7 @@ cd "$ISSUE_PILOT_HOME"
 
 # weekly release note: one summary per week instead of one per release; runs ahead of
 # the promotion lock so a long promotion cannot hold it back (announce.sh has its own)
-if [ "${ANNOUNCE_ENABLED:-false}" = "true" ] && [ "${ANNOUNCE_SCHEDULE:-release}" = "weekly" ] && announce_due; then
+if ! paused && [ "${ANNOUNCE_ENABLED:-false}" = "true" ] && [ "${ANNOUNCE_SCHEDULE:-release}" = "weekly" ] && announce_due; then
   ann_date '+%G-W%V' >"$STATE_DIR/announce-week"   # a failed note retries via announce-pending
   log "announce: weekly note"
   bash "$PKG_DIR/bin/announce.sh" || log "weekly announce failed (details: state/announce.log) — retried hourly"
@@ -19,7 +19,7 @@ flock -n 9 || { log "promotion already running — skipping"; exit 0; }
 
 force=0; [ "${1:-}" = "--now" ] && force=1
 # an announcement deferred for lack of an account (or a failed post) is retried here
-if [ "${ANNOUNCE_ENABLED:-false}" = "true" ] && [ -f "$STATE_DIR/announce-pending" ]; then
+if ! paused && [ "${ANNOUNCE_ENABLED:-false}" = "true" ] && [ -f "$STATE_DIR/announce-pending" ]; then
   bash "$PKG_DIR/bin/announce.sh" || true
 fi
 if [ "$force" -eq 0 ]; then
