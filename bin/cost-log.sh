@@ -32,10 +32,11 @@ case "$engine" in
          h=$(grep -o "CLAUDE_CONFIG_DIR=[^ ]*" <<<"$cmd" | head -1 | cut -d= -f2 || true); [ -n "$h" ] && home="$h" || true ;;
 esac
 
-python3 - "$engine" "$home" "$start" "$end" "$kind" "$detail" "$model" "$STATE_DIR/costs.jsonl" <<'PY' || true
+python3 - "$engine" "$home" "$start" "$end" "$kind" "$detail" "$model" "$STATE_DIR/costs.jsonl" "${6:-}" <<'PY' || true
 import calendar, glob, json, os, sys, time
 eng, home, start, end, kind, detail, model, out = sys.argv[1:9]
 start, end = int(start), int(end)
+batch = sys.argv[9]
 i = cached = o = 0
 def newer(paths):
     return [p for p in paths if start <= os.path.getmtime(p) + 1]
@@ -55,11 +56,15 @@ try:
     elif eng == "codex":
         for p in newer(glob.glob(home + "/sessions/*/*/*/*.jsonl")):
             last = None
+            matched = not batch
             for line in open(p, errors="ignore"):
+                # Simultaneous quality sessions share a home. Only attribute
+                # usage when this batch's unique marker occurs in the prompt.
+                if batch and ("Batch " + batch + ".") in line: matched = True
                 if '"total_token_usage"' not in line: continue
                 try: last = json.loads(line)
                 except ValueError: continue
-            if last:
+            if last and matched:
                 def dig(d):
                     if isinstance(d, dict):
                         if "total_token_usage" in d: return d["total_token_usage"]

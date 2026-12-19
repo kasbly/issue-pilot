@@ -48,25 +48,10 @@ summarize() {
     (if .cost.unknown then "بعض التكاليف غير متاحة" else empty end),
     $pr' <<<"$snapshot" >"$daily.tmp"
   mv "$daily.tmp" "$daily"
-  # Rolling morning brief, even when all work is on hold. Only this roster
-  # and this date. The scheduler serializes writers under the existing lock.
-  local brief="$STATE_DIR/quality/morning-$today.md" name ident section
-  {
-    printf '# ملخص الصباح %s · %s\n' "$today" "$(quality_date +%H:%M)"
-    while read -r name ident; do
-      section="$STATE_DIR/quality"
-      if [ "$ident" != - ]; then section="$section/workspaces/$name"; fi
-      printf '\n## %s\n' "$name"
-      if [ -s "$section/report-$today.md" ]; then
-        tail -n +2 "$section/report-$today.md"
-      else
-        printf 'لم يصل تقرير هذه المساحة بعد\n'
-      fi
-    done <<<"${slots:-pack -}"
-  } >"$brief.tmp"
-  mv "$brief.tmp" "$brief"
   log "quality $slot_name $outcome, pending $(jq -r .pending <<<"$snapshot")"
+  if [ -z "${window_end:-}" ]; then morning_brief; fi
 }
+. "$PKG_DIR/bin/quality-brief.sh"
 retry_slot() {
   # Technical failure is a resumable state. Avoid repeated model calls while
   # nothing changes. Other work bypasses this delay as long as progress is made.
@@ -89,6 +74,9 @@ mv "$QDIR/day.tmp" "$QDIR/day"
 snapshot=$(queue status) || retry_slot ledger
 while :; do
   paused && retry_slot paused
+  if [ -n "${window_end:-}" ]; then
+    window_eligible || exit 0
+  fi
   # If a worker crossed tomorrow's slot, allow its new snapshot to take over.
   if quality_due; then log "quality: next daily slot due"; exit 0; fi
   # The site owns clone access. Never expose the probe payload, or treat a
@@ -109,15 +97,20 @@ while :; do
       branch="quality/$slot_name-part-$n"; n=$((n+1))
       observe_pr || retry_slot github
     done
-    timeout 5m git -C "$REPO_DIR" fetch -q origin "$BASE_BRANCH" 2>/dev/null || retry_slot fetch
+    quality_fetch || retry_slot fetch
   fi
   start=$(date +%s)
+  if [ -n "${window_end:-}" ]; then window_eligible || exit 0; fi
   dir=$(mktemp -d "$QUALITY_BATCH_DIR/$start.XXXXXXXX")
   batch="${dir##*/}"
   report="$dir/report.md"
   export QUALITY_BRANCH="$branch" QUALITY_REPORT="$report" QUALITY_RECEIPT="$dir/receipt.json"
   QUALITY_PROMPT=$(envsubst <"$template") || retry_slot template
   QUALITY_PROMPT+="$suffix"
+  if [ -n "${window_end:-}" ]; then
+    QUALITY_PROMPT+=$'\n'"$(cat "$drain_dir/QUALITY_WINDOW.md")"
+    QUALITY_PROMPT+=$'\n'"Checkpoint by $(quality_date -d "@$((window_end-300))" +%H:%M) $QUALITY_TZ. Hard deadline $(quality_date -d "@$window_end" +%H:%M) $QUALITY_TZ. Record confirmed defects with: node \"$drain_dir/quality-window.mjs\" confirm --db \"$QUALITY_DB\" --day $today --workspace $(basename "$QUALITY_DB" .sqlite) --id REF --test TEST --failed COUNT"
+  fi
   if [ -f "$drain_dir/probe.sh" ]; then
     QUALITY_PROMPT+=$'\n'"After inventory and screening use: set -o pipefail; night refs | bash \"$drain_dir/probe.sh\" | night plan"
     if [ -s "$drain_dir/QUALITY_RETRY.md" ]; then
@@ -132,8 +125,14 @@ while :; do
   printf '%s\n' "$QUALITY_PROMPT" >"$STATE_DIR/prompts/quality${workspace_slug:+-$workspace_slug}.sent.md"
   log "quality $slot_name batch $batch starting"
   success=true
-  timeout --kill-after=90s 4h bash -c "$QUALITY_CMD" 9>&- >/dev/null 2>&1 || success=false
-  bash "$PKG_DIR/bin/cost-log.sh" quality "$slot_name-batch-$batch" "$start" "$QUALITY_CMD" "${QUALITY_MODEL:-}" || true
+  if [ -n "${window_end:-}" ]; then
+    seconds_left=$((window_end-$(date +%s)-90))
+    [ "$seconds_left" -gt 0 ] || exit 0
+    timeout --kill-after=10s "${seconds_left}s" bash -c "$QUALITY_CMD" 9>&- >/dev/null 2>&1 || success=false
+  else
+    timeout --kill-after=90s 4h bash -c "$QUALITY_CMD" 9>&- >/dev/null 2>&1 || success=false
+  fi
+  bash "$PKG_DIR/bin/cost-log.sh" quality "$slot_name-batch-$batch" "$start" "$QUALITY_CMD" "${QUALITY_MODEL:-}" "${window_end:+$batch}" || true
   printf '%s %s %s success=%s\n' "$start" "$branch" "$batch" "$success" >>"$QDIR/quality.log"
   previous=$(jq -r .progress <<<"$snapshot")
   snapshot=$(queue status) || retry_slot ledger
@@ -168,5 +167,5 @@ while :; do
   [ "$(jq -r .progress <<<"$snapshot")" != "$previous" ] || retry_slot no-progress
   rm -f "$QUALITY_BATCH_DIR/failures"
   summarize continuing
-  if [ "$rotate" = true ]; then exit 75; fi
+  if [ "$rotate" = true ] && [ -z "${window_end:-}" ]; then exit 75; fi
 done

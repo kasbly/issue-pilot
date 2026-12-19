@@ -163,6 +163,9 @@ HOME="$tmp" CODEX_HOME="$tmp/codex" bash bin/cost-log.sh quality t "$(( $(date +
 grep -q '"engine":"codex".*"in":60,"cached":40,"out":7' "$tmp/state/costs.jsonl" 2>/dev/null \
   || { echo "FAIL cost-log: multi-engine command not attributed to codex"; exit 1; }
 echo "ok   cost-log picks the engine from the model"
+echo '{"prompt":"Batch first. Read status.","total_token_usage":{"input_tokens":4,"output_tokens":2}}' > "$tmp/codex/sessions/2026/12/17/first.jsonl"
+HOME="$tmp" CODEX_HOME="$tmp/codex" bash bin/cost-log.sh quality isolated "$(( $(date +%s) - 5 ))" codex gpt-x first
+grep -q '"detail":"isolated".*"tok":6}' "$tmp/state/costs.jsonl" || exit 1
 
 # scanner switched off on the panel: refill scans nothing; "Run now" still does
 make_conf always "SCANNER_CMD='touch $tmp/scanned'; SCANNER_MODEL=m; SCANNER_ROTATION=bugs" 3

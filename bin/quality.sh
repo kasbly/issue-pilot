@@ -64,7 +64,13 @@ if [ -d "$drain_dir" ]; then
 fi
 [ "${1:-}" = "--read" ] && mode=read
 
-exec 9>"$QDIR/run.lock"
+if [ "${1:-}" = --window-worker ]; then
+  # Only the coordinator may pass its already locked descriptor to a child.
+  [ -s "$drain_dir/quality-window.mjs" ] || exit 1
+  python3 -c 'import os,sys; sys.exit(not os.path.samestat(os.fstat(9),os.stat(sys.argv[1])))' "$QDIR/run.lock"
+else
+  exec 9>"$QDIR/run.lock"
+fi
 if ! flock -n 9; then
   log "quality pass already running — skipping"
   [ "$mode" = read ] && echo "$(date +%s) busy" >"$QDIR/read-last"
@@ -73,6 +79,13 @@ fi
 
 # Keep one exclusive descriptor and one refresh interlock across all batches.
 # Subshells isolate site settings, PRs, retries, and the local day gate.
+quality_fetch() (
+  if [ -n "${window_end:-}" ]; then
+    exec 8>"$STATE_DIR/quality/fetch.lock"
+    flock -w 120 8 || exit 1
+  fi
+  timeout 5m git -C "$REPO_DIR" fetch -q origin "$BASE_BRANCH" 2>/dev/null
+)
 run_quality_slot() {
 today=$(quality_date +%F)
 if [ -n "${workspace_slug:-}" ]; then
@@ -143,7 +156,7 @@ preflight_failed() {
   fi
   exit 1
 }
-git -C "$REPO_DIR" fetch -q origin "$BASE_BRANCH" 2>/dev/null || preflight_failed fetch
+quality_fetch || preflight_failed fetch
 [ -n "${QUALITY_CMD:-}" ] || preflight_failed command
 private="${QUALITY_PRIVATE_REVIEW:-false}"
 if [ -n "$QUALITY_PIPELINE_DOC" ]; then
@@ -325,6 +338,13 @@ exit 0
 workspace_slug=
 rotate=false
 pilot="$PKG_DIR/quality-workspaces-v1"
+if [ -s "$drain_dir/quality-window.mjs" ]; then
+  [ -d "$pilot" ] || exit 1
+  case "${1:-tick}" in
+    --window-worker) window_target="${2:?}"; set -- tick ;;
+    --now) set -- tick ;;
+  esac
+fi
 if [ "$drain" != true ] || [ "${1:-tick}" != tick ] || [ ! -d "$pilot" ]; then
   run_quality_slot "$@"
   exit $?

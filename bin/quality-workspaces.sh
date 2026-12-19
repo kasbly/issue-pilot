@@ -16,6 +16,10 @@ roster() {
 }
 rotate=true
 failed=0
+if [ -s "$drain_dir/quality-window.mjs" ]; then
+  . "$PKG_DIR/bin/quality-window.sh"
+  exit $?
+fi
 cleanup_quality() {
   if [ "$claimed" = true ]; then rm -f "$QDIR/active"; fi
 }

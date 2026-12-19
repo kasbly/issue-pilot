@@ -2,7 +2,7 @@
 # deployed interface against the real product CLI, with synthetic references.
 bundle="$tmp/runner/quality-drain-v1"
 mkdir -p "$bundle"
-cp bin/quality-drain.sh "$tmp/runner/bin"
+cp bin/quality-{drain,brief,window}.sh "$tmp/runner/bin"
 cp "$QUALITY_TEST_QUEUE" "$bundle/quality-night.mjs"
 echo "$tmp/test.sqlite" > "$bundle/inbox.path"
 echo '<!-- issue-pilot: quality-drain-v1 -->' > "$bundle/QUALITY_PIPELINE_PROMPT.md"
@@ -124,3 +124,4 @@ test -s "$tmp/sample.sqlite"
 run_tick
 test "$(wc -l < "$tmp/batches")" -eq 26
 echo "ok   isolated slots, rotation, private prompts and trial expiry"
+if [ -n "${QUALITY_TEST_WINDOW:-}" ]; then . tests/quality-window.sh; fi
