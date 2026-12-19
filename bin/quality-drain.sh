@@ -28,21 +28,43 @@ summarize() {
     "$STATE_DIR/costs.jsonl" 2>/dev/null || echo null)
   jq -r --arg phase "$outcome" --arg pr "${pr:--}" --arg units "$units" '
     "# تقرير الجودة " + .day,
-    (if $phase=="finished" then "اكتملت المراجعة" else "العمل مستمر · " + $phase end),
+    (if $phase=="finished" then "اكتملت المراجعة" elif $phase=="waiting" then "بانتظار دليل جديد أو موعد إعادة المحاولة التقنية" else "العمل مستمر · " + $phase end),
     "دفعات موثّقة " + (.batches|tostring),
     "عناصر المشاكل والقرارات " + (.problems|tostring),
     "عناصر أُصلحت في طلب دمج " + ((.totals.fixed//0)|tostring),
     "مغطاة باختبار ناجح " + ((.totals.covered//0)|tostring),
     "تحتاج قرار المالك " + ((.totals.owner//0)|tostring),
     "عناصر مفتوحة " + (.pending|tostring) + " منها إعادة محاولة " + (.retries|tostring),
+    "جاهزة " + ((.ready//.pending)|tostring) + " ضمن " + ((.groups//0)|tostring) + " مجموعات محتملة، معلّقة " + ((.waiting//0)|tostring),
+    "أسباب التعثّر · نقص الأدلة " + ((.blockers.evidence//0)|tostring) + " · اختبار " + ((.blockers.test//0)|tostring)
+      + " · اعتماد خارجي " + ((.blockers.dependency//0)|tostring) + " · نشر " + ((.blockers.publish//0)|tostring) + " · بنية تحتية " + ((.blockers.infra//0)|tostring),
     (if (.sync and .inventoried) then "اكتمل جرد المصادر" else "الجرد غير مكتمل" end),
     "تشغيلات الاختبارات " + (.cost.tests|tostring),
+    "تشغيلات في دفعات انتهت كلها بإعادة المحاولة " + ((.retryTests//0)|tostring),
+    (if (.unknownTests//0)>0 then "تشغيلات قديمة دون تفصيل " + (.unknownTests|tostring) else empty end),
     "التكلفة المرصودة بالدولار · Jev " + (.cost.jevUsd|tostring) + " · التقييم " + (.cost.evalUsd|tostring),
     "استهلاك وكيل الإصلاح بالرموز " + $units,
     "التكلفة تخص الدفعات الموثّقة فقط. التكلفة الفعلية قد تشمل محاولات منقطعة.",
     (if .cost.unknown then "بعض التكاليف غير متاحة" else empty end),
     $pr' <<<"$snapshot" >"$daily.tmp"
   mv "$daily.tmp" "$daily"
+  # Rolling morning brief, even when all work is on hold. Only this roster
+  # and this date. The scheduler serializes writers under the existing lock.
+  local brief="$STATE_DIR/quality/morning-$today.md" name ident section
+  {
+    printf '# ملخص الصباح %s · %s\n' "$today" "$(quality_date +%H:%M)"
+    while read -r name ident; do
+      section="$STATE_DIR/quality"
+      if [ "$ident" != - ]; then section="$section/workspaces/$name"; fi
+      printf '\n## %s\n' "$name"
+      if [ -s "$section/report-$today.md" ]; then
+        tail -n +2 "$section/report-$today.md"
+      else
+        printf 'لم يصل تقرير هذه المساحة بعد\n'
+      fi
+    done <<<"${slots:-pack -}"
+  } >"$brief.tmp"
+  mv "$brief.tmp" "$brief"
   log "quality $slot_name $outcome, pending $(jq -r .pending <<<"$snapshot")"
 }
 retry_slot() {
@@ -69,6 +91,16 @@ while :; do
   paused && retry_slot paused
   # If a worker crossed tomorrow's slot, allow its new snapshot to take over.
   if quality_due; then log "quality: next daily slot due"; exit 0; fi
+  # The site owns clone access. Never expose the probe payload, or treat a
+  # failed lookup as an empty inventory. No paid agent for an unchanged queue.
+  if [ -f "$drain_dir/probe.sh" ] && jq -e '.sync and .inventoried' <<<"$snapshot" >/dev/null; then
+    snapshot=$(set -o pipefail; queue refs | bash "$drain_dir/probe.sh" | queue plan) || retry_slot probe
+  fi
+  if jq -e '.sleeping' <<<"$snapshot" >/dev/null; then
+    if [ -z "${pr:-}" ] && [ -s "$QDIR/last" ]; then pr=$(awk 'NR==1 {print $2}' "$QDIR/last"); fi
+    summarize waiting
+    exit 0
+  fi
   observe_pr || retry_slot github
   if [ "$pr_state" = MERGED ] || [ "$pr_state" = CLOSED ]; then
     # A reviewer may merge between batches. Never push to a closed PR.
@@ -86,6 +118,12 @@ while :; do
   export QUALITY_BRANCH="$branch" QUALITY_REPORT="$report" QUALITY_RECEIPT="$dir/receipt.json"
   QUALITY_PROMPT=$(envsubst <"$template") || retry_slot template
   QUALITY_PROMPT+="$suffix"
+  if [ -f "$drain_dir/probe.sh" ]; then
+    QUALITY_PROMPT+=$'\n'"After inventory and screening use: set -o pipefail; night refs | bash \"$drain_dir/probe.sh\" | night plan"
+    if [ -s "$drain_dir/QUALITY_RETRY.md" ]; then
+      QUALITY_PROMPT+=$'\n'"$(cat "$drain_dir/QUALITY_RETRY.md")"
+    fi
+  fi
   QUALITY_PROMPT+=$'\n'"Existing PR: $pr. Batch $batch. Read night status before starting."
   if [ -n "$workspace_slug" ]; then
     QUALITY_PROMPT+=$'\n'"Your only workspace is $workspace_slug. Tenant ID $workspace_id. Inbox tools from $QUALITY_WORKSPACE_TOOLS."
@@ -122,6 +160,10 @@ while :; do
       MSG="issue-pilot: quality $slot_name finished, PR $pr, decisions $(jq -r '.totals.owner//0' <<<"$snapshot")" bash -c "$NOTIFY_CMD" || true
     fi
     break
+  fi
+  if jq -e '.sleeping' <<<"$snapshot" >/dev/null; then
+    summarize waiting
+    exit 0
   fi
   [ "$(jq -r .progress <<<"$snapshot")" != "$previous" ] || retry_slot no-progress
   rm -f "$QUALITY_BATCH_DIR/failures"

@@ -12,8 +12,9 @@ $QUALITY_BACKLOG_RULE
 Use $REPO_DIR and the one daily branch $QUALITY_BRANCH based on origin/$BASE_BRANCH.
 Resume the existing worktree if it exists. If it is absent, resume the local or
 remote branch with all prior commits, or start from origin/$BASE_BRANCH only
-when genuinely new. Review earlier batch reports and incomplete publications
-in $QUALITY_BATCH_DIR before acting. Do not discard work, reset, force-push,
+when genuinely new. Use the latest verified summary, open diff and incomplete
+publication receipts in $QUALITY_BATCH_DIR first. Read older reports only for
+the specific unresolved refs, never replay the full history. Do not discard work, reset, force-push,
 prune, remove worktrees or reapply an already verified fix. Keep all successful
 batches on one ready-for-review PR against $BASE_BRANCH. Check and reconcile its head
 before each push, update its cumulative Arabic body and never merge it.
@@ -29,7 +30,13 @@ The exact queue function for this job is
 night() { node "$QUALITY_QUEUE" "$@" --day "$QUALITY_DAY" --db "$QUALITY_DB"; }
 Use night status, then follow the inventory and processing protocol in the document.
 Perform one useful batch of real work. If an item is blocked, record a technical
-retry and continue other items. On a repeat failure change approach. Do not
+retry and continue other items. Only take eligible items from night status.
+When signals are available group similar items, validate each independently,
+and reproduce each distinct failure once. Similarity cannot close an item.
+Do not spend live evaluations on uncertain evidence. No speculative sweeps.
+Use one shared targeted regression set per change. Keep all required three-pass
+checks. Use a retry with optional next (trace, policy or fixture) only for a
+specific new approach. Exhausted approaches wait for new evidence. Do not
 invent owner decisions. Check all outstanding sources, even if the classifier had nothing
 to screen. The scheduler immediately continues while there is progress.
 

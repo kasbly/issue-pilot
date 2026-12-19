@@ -60,7 +60,7 @@ run_tick() { bash "$tmp/runner/bin/quality.sh" tick; }
 rm -f "$q/day"
 for result in fail empty blank bad stall; do
   echo "$result" > "$tmp/result"
-  if run_tick; then exit 1; fi
+  if run_tick; then test "$result" = stall; else test "$result" != stall; fi
   if [ "$result" = blank ]; then grep -q 'retry blank-report' "$q/last"; fi
   test -s "$q/open-slot"
   test ! -e "$q/active"
@@ -69,7 +69,13 @@ for result in fail empty blank bad stall; do
   test "$(wc -l < "$tmp/batches")" -eq "$n"
   echo "$today 0" > "$q/open-slot"
 done
-grep -q 'retry no-progress' "$q/last"
+grep -q ' waiting$' "$q/last"
+grep -q 'اختبار 1' "$q/morning-$today.md"
+run_tick
+test "$(wc -l < "$tmp/batches")" -eq 17
+cat > "$bundle/probe.sh" <<'PROBE'
+jq '.rows=[.ids[]|{id:.,family:("a"*32),version:("b"*32),knowledge:true,instruction:false,linked:false,question:false,tools:false,toolFailure:false,deliveryFailure:false,retrievalMiss:false,gap:false,comparison:false}]'
+PROBE
 grep -q 'عناصر مفتوحة 1' "$q/report-$today.md"
 grep -q 'عناصر أُصلحت في طلب دمج 11' "$q/report-$today.md"
 grep -q 'تحتاج قرار المالك 1' "$q/report-$today.md"
@@ -84,7 +90,7 @@ grep -q 'part-2' "$tmp/batches"
 grep -Fq 'Use the private copy' "$tmp/state/prompts/quality.sent.md"
 if grep -Fq 'worktree remove' "$tmp/state/prompts/quality.sent.md"; then exit 1; fi
 run_tick
-test "$(wc -l < "$tmp/batches")" -eq 19
+test "$(wc -l < "$tmp/batches")" -eq 18
 echo "ok   real queue, worker failures, 11 fixes, owner decision, stall, backoff and resume"
 
 pilot="$tmp/runner/quality-workspaces-v1"
@@ -110,6 +116,8 @@ sed -n '2p' "$tmp/batches" | grep -q '^quality/sample-'
 test ! -e "$q/active"
 test ! -e "$q/workspaces/expired" && test ! -e "$q/workspaces/future"
 grep -q ' finished$' "$q/workspaces/sample/last"
+grep -q '^## sample$' "$q/morning-$today.md"
+if grep -Eq 'expired|future' "$q/morning-$today.md"; then exit 1; fi
 grep -q 'Trial sample sampleid' "$tmp/state/prompts/quality-sample.sent.md"
 if grep -q 'Use the private copy' "$tmp/state/prompts/quality-sample.sent.md"; then exit 1; fi
 test -s "$tmp/sample.sqlite"
