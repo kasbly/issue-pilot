@@ -1,0 +1,11 @@
+[Unit]
+Description=issue-pilot: check hourly whether tonight's marketing design check is due
+
+[Timer]
+# off the hour and the quarter hours, when the reply pass starts and resumes
+OnCalendar=*:20
+RandomizedDelaySec=2m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
