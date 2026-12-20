@@ -112,9 +112,9 @@ if [ "${1:-tick}" != "--now" ] && [ "$mode" = pass ]; then
 fi
 
 # the pace gate follows the model, as for promote/campaign: a Claude model bills a
-# paced account (defer when none is behind its line); grok-*/gpt-* use their own quota
+# paced account (defer when none is behind its line); gpt-* use their own quota
 uses_claude="${QUALITY_USES_CLAUDE:-true}"
-case "${QUALITY_MODEL:-}" in grok-*|gpt-*) uses_claude=false ;; ?*) uses_claude=true ;; esac
+case "${QUALITY_MODEL:-}" in gpt-*) uses_claude=false ;; ?*) uses_claude=true ;; esac
 if [ "$uses_claude" = "true" ] && ! pick_claude_account; then
   [ "$mode" = read ] && echo "$(date +%s) deferred" >"$QDIR/read-last"
   log "quality pass deferred — the next hourly check retries"

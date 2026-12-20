@@ -7,7 +7,7 @@
 # when it dispatches by model prefix (mentions several engines)
 sniff_engine() {
   local c="$1" n=0 e="" k
-  for k in grok codex claude; do case "$c" in *"$k"*) n=$((n+1)); e=$k ;; esac; done
+  for k in codex claude; do case "$c" in *"$k"*) n=$((n+1)); e=$k ;; esac; done
   [ "$n" -eq 1 ] && echo "$e" || true
 }
 cd "$ISSUE_PILOT_HOME"
@@ -24,26 +24,6 @@ IFS=';' read -ra ACCTS <<<"${STATUS_ACCOUNTS:-}"
 for a in "${ACCTS[@]}"; do
   IFS='|' read -r name kind path <<<"$a"
   used="" resets=0 stale=0 h5="" relogin_by=0 logged_out=false credit=null token_until=0 c_note=""
-  if [ "$kind" = "grok" ]; then
-    # Grok has no public usage API; usage-grok.sh reads `grok usage` (weekly limit % + reset)
-    # a credentials file can outlive its login (xAI revoked it on 2026-11-30 and the
-    # card still said "connected"): ask the CLI, which knows
-    gbin="${GROK_BIN:-$HOME/.grok/bin/grok}"
-    auth=false; (cd /tmp && timeout 30 "$gbin" whoami </dev/null 2>/dev/null) | grep -q "Logged in" && auth=true
-    g_used=""; g_resets=0; g_note=""
-    if $auth && read -r g_pct g_secs < <(GROK_BIN="$gbin" bash "$PKG_DIR/bin/usage-grok.sh" 2>/dev/null); then
-      if [ "$g_pct" = team ]; then g_note="usage limits are managed by your team"
-      elif [ -n "${g_secs:-}" ]; then g_used=$g_pct; g_resets=$(( now + g_secs )); fi
-    fi
-    acc_rows+=("$(jq -n --arg name "$name" --argjson auth "$auth" --arg used "$g_used" --argjson resets "$g_resets" --arg note "$g_note" \
-      '{name:$name, kind:"grok",
-        used_pct:(if $used=="" then null else ($used|tonumber) end),
-        resets_at:(if $resets==0 then null else $resets end),
-        five_hour_pct:null, stale_secs:0,
-        no_usage_api:(if $used=="" then true else false end), connected:$auth,
-        logged_out:($auth|not), usage_note:(if $note=="" then null else $note end)}')")
-    continue
-  fi
   if [ "$kind" = "claude" ]; then
     DIR2NAME[$(dirname "$path")]=$name
     # OAuth refresh tokens have a hard ~30-day life; surface the deadline and a
@@ -112,7 +92,6 @@ while read -r pid etimes rest; do
   env_lane=$(tr '\0' '\n' </proc/"$pid"/environ 2>/dev/null | sed -n 's/^LANE_NAME=//p')
   case "$rest" in
     *"codex exec"*) acct=${env_lane:-$CODEX_NAME} ;;
-    *"grok -p"*)    acct=${env_lane:-Grok} ;;
     *"claude -p"*)
       cfg=$(tr '\0' '\n' </proc/"$pid"/environ 2>/dev/null | sed -n 's/^CLAUDE_CONFIG_DIR=//p')
       acct=${env_lane:-${DIR2NAME[${cfg:-$HOME/.claude}]:-Claude}} ;;
@@ -131,27 +110,7 @@ while read -r pid etimes rest; do
   [ "$role" = "lane batch" ] && LIVE[$acct]=$(( ${LIVE[$acct]:-0} + 1 ))
   proc_rows+=("$(jq -n --arg a "$acct" --arg role "$role" --argjson pid "$pid" --argjson up "$etimes" \
     '{account:$a, role:$role, pid:$pid, uptime_secs:$up}')")
-done < <(ps -u "$(id -un)" -o pid=,etimes=,args= | grep -E 'claude -p|codex exec|grok -p' | grep -v -e 'bash -c' -e grep)
-
-# grok runs its subagents in-process: ps shows ONE grok per batch while three
-# subagents work, so the lane read "idle · 0 of 6 workers live" all afternoon.
-# The batch's session records each subagent in subagents/<id>/meta.json with a
-# live "status": "running" (their own sessions are filed under the subagent's
-# cwd, not ours, so they cannot be found by directory). Count those, for batch
-# sessions touched in the last 3h, onto the grok lane's row.
-grok_sess="${GROK_HOME:-$HOME/.grok}/sessions/$(printf '%s' "$ISSUE_PILOT_HOME" | sed 's|/|%2F|g')"
-if [ -d "$grok_sess" ]; then
-  # grep -l exits 1 when nothing is running; under pipefail that killed the whole
-  # status run (panel frozen 13h, "refill silent" banner on a healthy chain)
-  running=$({ find "$grok_sess" -mindepth 4 -maxdepth 4 -path '*/subagents/*' -name meta.json -mmin -180 \
-    -exec grep -l '"status": *"running"' {} + 2>/dev/null || true; } | wc -l | tr -d ' ')
-  for id in ${LANES:-}; do
-    case "$(lane_get "$id" MODEL)" in grok-*) ;; *) continue ;; esac
-    glabel=$(lane_get "$id" LABEL "$id")
-    [ "${running:-0}" -gt 0 ] && LIVE[$glabel]=$(( ${LIVE[$glabel]:-0} + running ))
-    break
-  done
-fi
+done < <(ps -u "$(id -un)" -o pid=,etimes=,args= | grep -E 'claude -p|codex exec' | grep -v -e 'bash -c' -e grep)
 
 dispatch=$(systemctl is-active issue-pilot-dispatch.service 2>/dev/null || true)
 claimed=$(gh issue list -R "$GH_REPO" --state open --label "$CLAIM_LABEL" --json number,title,url 2>/dev/null || echo '[]')
@@ -185,15 +144,13 @@ refill=$(jq -n --argjson ready "$ready_count" --argjson threshold "${REFILL_THRE
   --argjson base_red "$b_red" --arg disklow "$d_low" --argjson batch "${BATCH_SIZE:-25}" --argjson next "$next_refill" \
   --arg model "${SCANNER_MODEL:-}" --arg effort "${SCANNER_EFFORT:-}" \
   --arg fb "$([ -n "${SCANNER_FALLBACK_CMD:-}" ] && echo "${SCANNER_FALLBACK_MODEL:-}${SCANNER_FALLBACK_EFFORT:+/${SCANNER_FALLBACK_EFFORT}}")" \
-  --arg fb2 "${SCANNER_FALLBACK2_MODEL:-}${SCANNER_FALLBACK2_MODEL:+${SCANNER_FALLBACK2_EFFORT:+/${SCANNER_FALLBACK2_EFFORT}}}" \
-  --arg fb2dims "${SCANNER_FALLBACK2_DIMS:-}" --argjson fbon "$([ "${SCANNER_FALLBACK_ENABLED:-true}" = false ] && echo false || echo true)" \
+  --argjson fbon "$([ "${SCANNER_FALLBACK_ENABLED:-true}" = false ] && echo false || echo true)" \
   --arg fbeng "$(sniff_engine "${SCANNER_FALLBACK_CMD:-}")" \
   --argjson last_ts "${rl_ts:-0}" --arg last_action "${rl_action:-}" --arg last_detail "${rl_detail:-}" \
   '{ready:$ready, threshold:$threshold, open_issues:$open, blocked_issues:$blocked, blocked_list:$blocked_list,
     base_red:$base_red, disk_low:(if $disklow=="" then null else $disklow end), batch_size:$batch, next_run:(if $next==0 then null else $next end),
     scanner_model:(if $model=="" then null else $model end), scanner_effort:(if $effort=="" then null else $effort end),
     scanner_fallback:(if $fb=="" then null else $fb end), fallback_enabled:$fbon,
-    scanner_fallback2:(if $fb2=="" then null else $fb2 end), fallback2_dims:(if $fb2dims=="" then null else $fb2dims end),
     fallback_engine:(if $fbeng=="" then null else $fbeng end),
     last:(if $last_ts==0 then null else {ts:$last_ts, action:$last_action, detail:$last_detail} end)}')
 

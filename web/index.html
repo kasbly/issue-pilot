@@ -255,12 +255,12 @@ async function api(payload, msg) {
 }
 
 /* ---------- data-derived vocab ---------- */
-const KNOWN_MODELS = ["grok-4.7","grok-4.7-build-fast","grok-4.6","grok-4.5","fable","claude-fable-5-2","claude-opus-5-5","sonnet","haiku","gpt-6.3-astra","gpt-6.2-sol","gpt-6.1-terra","gpt-6-luna"];
+const KNOWN_MODELS = ["fable","claude-fable-5-2","claude-opus-5-5","sonnet","haiku","gpt-6.3-astra","gpt-6.2-sol","gpt-6.1-terra","gpt-6-luna"];
 const EFFORTS = ["low","medium","high","xhigh","max"];
-const modelFam = m => /^grok/.test(m) ? "Grok" : /^gpt/.test(m) ? "Codex" : "Claude";
+const modelFam = m => /^gpt/.test(m) ? "Codex" : "Claude";
 /* a bare Claude alias floats with the CLI release — show the id it resolves to today */
 const mlabel = m => (m && (S.claude_aliases||{})[m]) ? `${m} · ${S.claude_aliases[m]}` : m;
-const billFam  = m => /^grok/.test(m) ? "SuperGrok" : /^gpt/.test(m) ? "Codex" : "your Claude subscription";
+const billFam  = m => /^gpt/.test(m) ? "Codex" : "your Claude subscription";
 function allModels() {                      // fixed list ∪ whatever the data mentions
   const seen = new Set(KNOWN_MODELS);
   (S.codex_models||[]).forEach(m => seen.add(m));   // the Codex CLI's own catalog, newest first
@@ -271,22 +271,22 @@ function allModels() {                      // fixed list ∪ whatever the data 
   return [...seen];
 }
 /* ponytail: scanner_fallback is one string, sometimes "model/effort" (same shape as
-   refill detail "via grok-4.6/high") — split only when the tail is a known effort */
-function fallbackPair(key = "scanner_fallback") {
-  const f = (S.refill || {})[key];
+   refill detail "via gpt-6.2-sol/high") — split only when the tail is a known effort */
+function fallbackPair() {
+  const f = (S.refill || {}).scanner_fallback;
   if (!f) return [null, null];
   const i = f.lastIndexOf("/");
   if (i > 0 && EFFORTS.includes(f.slice(i+1))) return [f.slice(0, i), f.slice(i+1)];
   return [f, null];
 }
 const flat = a => [{ items: a.map(v => ({ v, label: String(v) })) }];
-const ENGINE_FAM = { grok: "Grok", claude: "Claude", codex: "Codex" };
-const famEngine = m => !m ? null : /^grok/.test(m) ? "grok" : /^gpt/.test(m) ? "codex" : "claude";
-const ENGINE_EFFORTS = { grok: ["low","medium","high","xhigh"], codex: ["low","medium","high","xhigh"], claude: ["low","medium","high","max"] };
+const ENGINE_FAM = { claude: "Claude", codex: "Codex" };
+const famEngine = m => !m ? null : /^gpt/.test(m) ? "codex" : "claude";
+const ENGINE_EFFORTS = { codex: ["low","medium","high","xhigh"], claude: ["low","medium","high","max"] };
 const POPS = {
   // arg.engine (when the command is pinned to one CLI) narrows the options to
   // models/efforts that engine actually accepts
-  model:  (cur, a) => ["Grok","Claude","Codex"].filter(f => !(a && a.engine) || ENGINE_FAM[a.engine] === f)
+  model:  (cur, a) => ["Claude","Codex"].filter(f => !(a && a.engine) || ENGINE_FAM[a.engine] === f)
             .map(f => ({ grp: f, items: allModels().filter(m => modelFam(m) === f).map(v => ({ v, label: mlabel(v) })) }))
             .filter(g => g.items.length),
   effort: (cur, a) => flat((a && a.engine && ENGINE_EFFORTS[a.engine]) || EFFORTS),
@@ -435,9 +435,8 @@ function scannerPane() {
     <div class="section"><h3 style="display:flex;align-items:center;gap:10px">Fallback
         <button class="switch sm ok${(S.refill||{}).fallback_enabled !== false ? " on" : ""}" data-act="fallbackToggle" aria-label="Toggle scanner fallback"></button></h3>
       ${(S.refill||{}).fallback_enabled === false
-        ? `<p style="font-size:14.5px">Off — when Claude rests, the scan waits for the next hourly check. No Codex or Grok scans run.</p>`
-        : `<p style="font-size:14.5px">When Claude rests: ${chip(fallbackPair()[0], "model", { k:"setting", key:"SCANNER_FALLBACK_MODEL", engine:(S.refill||{}).fallback_engine })} (${chip(fallbackPair()[1], "effort", { k:"setting", key:"SCANNER_FALLBACK_EFFORT", engine:(S.refill||{}).fallback_engine || famEngine(fallbackPair()[0]) })}).</p>
-           ${(S.refill||{}).scanner_fallback2 ? `<p style="font-size:14.5px;margin-top:6px">When Codex rests too: ${chip(fallbackPair("scanner_fallback2")[0], "model", { k:"setting", key:"SCANNER_FALLBACK2_MODEL", engine:famEngine(fallbackPair("scanner_fallback2")[0]) })} (${chip(fallbackPair("scanner_fallback2")[1], "effort", { k:"setting", key:"SCANNER_FALLBACK2_EFFORT", engine:famEngine(fallbackPair("scanner_fallback2")[0]) })})${(S.refill||{}).fallback2_dims ? `<span class="sub"> — only ${esc((S.refill||{}).fallback2_dims.split(" ").join(", "))}</span>` : ""}.</p>` : ""}`}
+        ? `<p style="font-size:14.5px">Off — when Claude rests, the scan waits for the next hourly check. No Codex scans run.</p>`
+        : `<p style="font-size:14.5px">When Claude rests: ${chip(fallbackPair()[0], "model", { k:"setting", key:"SCANNER_FALLBACK_MODEL", engine:(S.refill||{}).fallback_engine })} (${chip(fallbackPair()[1], "effort", { k:"setting", key:"SCANNER_FALLBACK_EFFORT", engine:(S.refill||{}).fallback_engine || famEngine(fallbackPair()[0]) })}).</p>`}
     </div>`;
 }
 
@@ -681,7 +680,6 @@ function accountsPane() {
     const driftTxt = a.logged_out ? "logged out — re-login needed"
       : a.usage_note ? "connected"
       : creditLive(a) ? "full speed on credit"
-      : a.no_usage_api ? (a.connected ? "connected — no usage API" : "not logged in")
       : drift == null ? "no data"
       : Math.abs(drift) < 1 ? "on pace"
       : drift > 0 ? `${drift.toFixed(0)}% behind pace` : `${(-drift).toFixed(0)}% ahead of pace`;
@@ -694,12 +692,11 @@ function accountsPane() {
     return `
     <div class="row" style="align-items:flex-start;padding:14px 16px">
       <div class="grow"><span class="lbl">${esc(a.name)}</span> <span class="tag">${esc(a.kind)}</span>
-        ${a.no_usage_api ? `<div class="sub" style="margin-top:6px">${a.logged_out ? "lanes idle until re-login" : a.usage_note ? esc(a.usage_note) + " — no weekly limit to pace against" : "connected — no usage API"}</div>`
-          : `<div class="bar"><i class="${drift != null && drift < -10 ? "warn" : ""}" style="width:${a.used_pct ?? 0}%"></i>
-             ${expected != null ? `<span class="pace" style="left:${expected}%" title="ideal pace ${expected.toFixed(0)}%"></span>` : ""}</div>`}
-        <div class="sub" style="margin-top:6px">${a.logged_out ? (a.no_usage_api ? "" : "lanes idle until re-login") : a.no_usage_api ? "" : a.used_pct == null && a.usage_note ? esc(a.usage_note) : `resets in ${fmtDur(secs)}`}${esc(stale)}${reloginTxt}</div>${creditTxt}</div>
+        <div class="bar"><i class="${drift != null && drift < -10 ? "warn" : ""}" style="width:${a.used_pct ?? 0}%"></i>
+             ${expected != null ? `<span class="pace" style="left:${expected}%" title="ideal pace ${expected.toFixed(0)}%"></span>` : ""}</div>
+        <div class="sub" style="margin-top:6px">${a.logged_out ? "lanes idle until re-login" : a.used_pct == null && a.usage_note ? esc(a.usage_note) : `resets in ${fmtDur(secs)}`}${esc(stale)}${reloginTxt}</div>${creditTxt}</div>
       <div style="text-align:right;flex:none">
-        <div class="lbl">${a.used_pct != null ? a.used_pct.toFixed(1) + "%" : a.logged_out ? "✗" : a.no_usage_api ? (a.connected ? "✓" : "✗") : "–"}</div>
+        <div class="lbl">${a.used_pct != null ? a.used_pct.toFixed(1) + "%" : a.logged_out ? "✗" : "–"}</div>
         <div class="sub" style="color:var(--${cls === "ok" ? "accent" : cls === "dim" ? "dim" : cls})">${driftTxt}</div>
         ${h5}
       </div>
@@ -890,7 +887,7 @@ document.addEventListener("click", e => {
   else if (a === "spendFilter") { UI.spendFilter = el.dataset.f; render(); }
   else if (a === "fallbackToggle") { const on = (S.refill || {}).fallback_enabled !== false;
     api({ action:"setting", key:"SCANNER_FALLBACK_ENABLED", value: on ? "false" : "true" },
-        on ? "Fallback off — a Claude-rest hour now waits instead of scanning on Codex or Grok" : "Fallback on"); }
+        on ? "Fallback off — a Claude-rest hour now waits instead of scanning on Codex" : "Fallback on"); }
   else if (a === "scanToggle") { const x = (S.scanners||[]).find(s => s.name === name);
     api({ action:"scanner_toggle", name }, `${name} ${x && x.enabled ? "removed from" : "back in"} the rotation`); }
   else if (a === "viewPrompt") openPrompt(name);

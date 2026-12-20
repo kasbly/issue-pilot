@@ -2,7 +2,7 @@
 
 **An autonomous issue implementer that runs as an infinite loop.** AI scanner
 agents read your codebase and file real GitHub issues; AI worker lanes (Claude,
-Codex, Grok Build — any CLI agent) claim them and implement them into merged PRs;
+Codex — any CLI agent) claim them and implement them into merged PRs;
 and when the queue runs low, the scanner refills it. Unattended, around the clock:
 
 > **scan → file issues → implement → PR → CI → merge → queue low? → scan again → ∞**
@@ -120,8 +120,7 @@ instead of act. Keep them that way when you adapt them.
 - **Usage reading** — `bin/usage-claude.sh` reads the exact numbers Claude Code's
   `/usage` screen shows (OAuth usage endpoint + the lane's `CREDENTIALS` file);
   `bin/usage-codex.sh` reads the rate-limit snapshot in the newest Codex session
-  (follows `CODEX_HOME` for multi-account); `bin/usage-grok.sh` reads
-  `grok usage` (Grok 2.x: weekly limit % and next reset). Anything else: `LANE_<id>_USAGE_CMD` printing `<pct_used> <secs_until_reset>`.
+  (follows `CODEX_HOME` for multi-account). Anything else: `LANE_<id>_USAGE_CMD` printing `<pct_used> <secs_until_reset>`.
 - **`PROMOTE_CMD`**, **`CAMPAIGN_CMD`**, **`ANNOUNCE_CMD`** — the release, goal, and
   release-note sessions ([examples/](examples/)).
 
@@ -134,11 +133,10 @@ scripts add on top:
 |---|---|
 | `LANE_<id>_MODEL` / `LANE_<id>_EFFORT` | exported to every batch as `$LANE_MODEL` / `$LANE_EFFORT`; reference them in `CMD` and the panel's lane chips become real |
 | `SCANNER_MODEL_<dim>` / `SCANNER_EFFORT_<dim>` (+ `_DEFAULT`) | per-dimension model and effort — judgment-heavy scanners get strong models, mechanical ones cheap ones |
-| `PROMOTE_MODEL` / `PROMOTE_EFFORT`, `CAMPAIGN_MODEL` / `CAMPAIGN_EFFORT` | exported to those commands; a command that dispatches by model prefix (claude for `opus`, codex for `gpt-*`, grok for `grok-*`) makes the whole role engine-switchable from the panel |
+| `PROMOTE_MODEL` / `PROMOTE_EFFORT`, `CAMPAIGN_MODEL` / `CAMPAIGN_EFFORT` | exported to those commands; a command that dispatches by model prefix (claude for `opus`, codex for `gpt-*`) makes the whole role engine-switchable from the panel |
 | `CLAUDE_ACCOUNTS` | `name:config-dir` list; scanner, campaign, and promotion sessions bill to the Claude account furthest **behind** its pace line, and defer when none is (`ORCH_MAX_DRIFT`, `ORCH_MAX_USED`) |
 | `SCANNER_FALLBACK_CMD` / `_MODEL` / `_EFFORT` / `_DIMS` | when no Claude account is behind pace, dims in `SCANNER_FALLBACK_DIMS` (`*` = all) scan on the least-used `CODEX_ACCOUNTS` entry under `SCANNER_FALLBACK_MAX_USED` instead of deferring; the ring walks past non-fallback dims so a Claude-rest hour is never wasted |
-| `SCANNER_PACE_EXEMPT_MODELS` | globs (`grok-*`) whose dims skip the Claude pace gate — they bill elsewhere |
-| `PROMOTE_USES_CLAUDE` / `CAMPAIGN_USES_CLAUDE` | the pace gate for commands that use no model variable; when `PROMOTE_MODEL` / `CAMPAIGN_MODEL` is set the gate follows the model instead (Claude model arms it, `grok-*` / `gpt-*` skip it) |
+| `PROMOTE_USES_CLAUDE` / `CAMPAIGN_USES_CLAUDE` | the pace gate for commands that use no model variable; when `PROMOTE_MODEL` / `CAMPAIGN_MODEL` is set the gate follows the model instead (Claude model arms it, `gpt-*` skips it) |
 
 The panel's **Claude works on: issues / scanner / promotion** switches write
 `state/claude-role-<role>.disabled`; a role switched off treats Claude as
@@ -377,7 +375,7 @@ would…"):
 | **Tenant note** | announce on/off, last note, Preview / Post |
 | **Campaign** | goal, status, done/open counters, model/effort; set / pause / resume / done |
 | **Spend** | today by machine and by engine, last 7 days, recent runs — from the cost ledger |
-| **Accounts** | every subscription's used %, 5-hour window, reset countdown, pace verdict; Grok shows a connected marker plus the scraped weekly limit |
+| **Accounts** | every subscription's used %, 5-hour window, reset countdown, pace verdict |
 | **Needs you** | blocked issues (parked by the janitor) with a link to all of them |
 
 Chip options are engine-aware: a pinned `claude -p` command only offers Claude
@@ -401,8 +399,7 @@ template and its last sent snapshot.
 
 After every run — scanner, lane batch, promotion round, campaign tick —
 `bin/cost-log.sh` attributes the real tokens it consumed from the engine's own
-session store (Claude `projects/**.jsonl`, Codex `sessions/**.jsonl`, Grok
-`logs/unified.jsonl`) by time window and appends a row to `state/costs.jsonl`
+session store (Claude `projects/**.jsonl`, Codex `sessions/**.jsonl`) by time window and appends a row to `state/costs.jsonl`
 (engine, model, uncached input, cached, output). `status.json` carries a spend
 block built from it; the panel's Spend view renders it. Rows are per-run
 attributions, not billing records — two overlapping runs of the same engine split

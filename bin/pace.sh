@@ -56,8 +56,7 @@ for id in ${LANES:-}; do
       ucmd=$(lane_get "$id" USAGE_CMD)
       creds=$(lane_get "$id" CREDENTIALS)
       [ -z "$ucmd" ] && [ -n "$creds" ] && ucmd="CLAUDE_CREDENTIALS='$creds' bash bin/usage-claude.sh"
-      # numeric only: a team-plan Grok reports "team" (no limit), which awk would
-      # compare as text — "team" > "98" — and hard-stop the lane
+      # numeric only: awk would compare a word as text — "n/a" > "98" — and hard-stop the lane
       if [ -n "$ucmd" ] && read -r a_pct a_secs _ < <(bash -c "$ucmd" 2>/dev/null) && [[ "${a_pct:-}" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
         if awk -v p="$a_pct" -v h="${HARD_STOP_PCT:-98}" 'BEGIN { exit !(p >= h) }'; then
           log "[$label] account at ${a_pct}% — hard stop until reset"

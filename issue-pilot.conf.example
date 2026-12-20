@@ -21,23 +21,15 @@ SCANNER_MAX_SECS=5400                # hard cap per scan; a hung scanner otherwi
 REFILL_SILENT_HOURS=3                # pace loop notifies (NOTIFY_CMD, once per 6h) when no refill pass has completed for this long
 LANE_CRASH_MAX=3                     # crashes in a row before the lane auto-disables (panel shows why)
 LANE_MAX_SECS=14400                  # a batch older than this is hung (not busy): dispatch kills it so the lane takes new work
-LANE_DONE_IDLE_SECS=900              # grok lanes: batch whose session ended its turn and wrote nothing for this long is done — reap it
-# Grok lanes/scanners: put `[compat.claude] mcps = false` + `hooks = false` in ~/.grok/config.toml.
-# Grok imports Claude Code's MCP servers from ~/.claude.json and a session that used one can
-# wait on that child forever at exit — a 33h scanner hang and a 23h lane hang came from this.
-# Also pass `--background-wait-timeout 600` to every `grok -p`: a headless grok run waits for the
-# background work its model started (CI watchers, subagents) before exiting, with no useful cap.
 LOGIN_WARN_DAYS=3                    # janitor warns (NOTIFY_CMD) this many days before a Claude login expires
 CLI_UPDATE_HOURS=24                  # janitor re-installs the agent CLIs this often (idempotent "install latest"; version bumps are logged + NOTIFY_CMD)
 # An account with live *included credit* (a dollar bucket on the usage endpoint) is
 # always eligible and preferred, runs its lane at MAX_CONCURRENCY and skips the hard
 # stop and 5h throttle until the credit is spent or expires — the panel shows it.
 #CLAUDE_ALIASES="sonnet haiku opus fable"  # bare Claude aliases the janitor resolves daily (one tiny call each) so the panel shows the real model id next to them
-#CLIS="claude codex grok"            # CLIs to keep current — each needs CLI_UPDATE_<name>; set CLI_VERSION_<name> when `<name> --version` isn't it
+#CLIS="claude codex"                 # CLIs to keep current — each needs CLI_UPDATE_<name>; set CLI_VERSION_<name> when `<name> --version` isn't it
 #CLI_UPDATE_claude='sudo npm i -g @anthropic-ai/claude-code@latest'
 #CLI_UPDATE_codex='sudo npm i -g @openai/codex@latest'
-#CLI_UPDATE_grok='$HOME/.grok/bin/grok update'
-#CLI_VERSION_grok='$HOME/.grok/bin/grok --version'
 JANITOR_STALE_HOURS=6                # hourly janitor releases claims older than this with no PR
 BLOCKED_LABEL="status/blocked"       # parked issues: workers can't finish them, a human must decide
 PARK_AFTER_CLAIMS=4                  # janitor parks a ready issue claimed this often with no PR
@@ -91,23 +83,17 @@ SCANNER_CMD="echo 'no scanner configured' >&2; exit 1"
 # Accounts: "name:/path/to/codex-home ..."; the least-used one below
 # SCANNER_FALLBACK_MAX_USED (default 90) runs the scan.
 #CODEX_ACCOUNTS="codex:$HOME/.codex work:$HOME/.codex-work"
-# Models billed outside the Claude subscriptions skip the Claude pace gate
-# (space-separated globs matched against the dim'"'"'s resolved model):
-#SCANNER_PACE_EXEMPT_MODELS="grok-*"
 # The panel's "Claude works on: issues / scanner / promotion" toggles write
 # state/claude-role-<role>.disabled — no conf edit needed for those.
-# Set to false when CAMPAIGN_CMD / PROMOTE_CMD bill another provider (grok, codex).
+# Set to false when CAMPAIGN_CMD / PROMOTE_CMD bill another provider (codex).
 # When PROMOTE_MODEL / CAMPAIGN_MODEL is set, the gate follows the model instead:
-# a Claude model arms it, grok-*/gpt-* models skip it:
+# a Claude model arms it, gpt-* models skip it:
 #CAMPAIGN_USES_CLAUDE=true
 #PROMOTE_USES_CLAUDE=true
 #SCANNER_FALLBACK_DIMS="*"                # dims allowed to fall back ("*" = all, or a space list)
 #SCANNER_FALLBACK_CMD='codex exec -m "$SCANNER_RUN_MODEL" -c model_reasoning_effort="$SCANNER_RUN_EFFORT" --dangerously-bypass-approvals-and-sandbox "$(envsubst < examples/scanner.md)"'
 #SCANNER_FALLBACK_MODEL="gpt-6-astra"
-#SCANNER_FALLBACK_ENABLED=true   # panel switch; false = no fallback at all (neither rung, nor the crash retry)
-#SCANNER_FALLBACK2_MODEL="grok-4.7"     # third rung when every subscription engine rests at pace: a pace-exempt model
-#SCANNER_FALLBACK2_EFFORT="high"
-#SCANNER_FALLBACK2_DIMS="bugs product-gap test-gaps performance deps ci-health prod-errors ui-quality-scanner"  # "*" = all
+#SCANNER_FALLBACK_ENABLED=true   # panel switch; false = no fallback at all (nor the crash retry)
 #SCANNER_FALLBACK_EFFORT="high"
 # The prod-errors scanner needs a log source; it files nothing until this is set:
 #ERROR_LOG_CMD='ssh prod-host "docker logs --since 24h api 2>&1 | grep -i error | tail -500"'

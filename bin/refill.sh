@@ -151,17 +151,9 @@ export PROTECTED_PATHS="${PROTECTED_PATHS:-}"
 export ERROR_LOG_CMD="${ERROR_LOG_CMD:-}" CAMPAIGN_LOGIN_EMAIL="${CAMPAIGN_LOGIN_EMAIL:-}" CAMPAIGN_LOGIN_PASSWORD="${CAMPAIGN_LOGIN_PASSWORD:-}"
 RUN_CMD="$SCANNER_CMD"
 run_via="claude $SCANNER_RUN_MODEL/$SCANNER_RUN_EFFORT"
-# models billed outside the Claude subscriptions (SCANNER_PACE_EXEMPT_MODELS,
-# space-separated globs, e.g. "grok-*") skip the Claude pace gate entirely
-pace_exempt=""
-for pat in ${SCANNER_PACE_EXEMPT_MODELS:-}; do
-  case "$SCANNER_RUN_MODEL" in $pat) pace_exempt=1 ;; esac
-done
-if [ -n "$pace_exempt" ]; then
-  run_via="$SCANNER_RUN_MODEL/$SCANNER_RUN_EFFORT"
 # panel role switch: "Claude scans" off ⇒ treat Claude as unavailable, so the dim
 # takes the non-Claude fallback or defers — same path as an ahead-of-pace hour
-elif [ -f "$STATE_DIR/claude-role-scanner.disabled" ] || ! pick_claude_account; then
+if [ -f "$STATE_DIR/claude-role-scanner.disabled" ] || ! pick_claude_account; then
   # Codex fallback: while every Claude account rests at its pace line, dims listed
   # in SCANNER_FALLBACK_DIMS ("*" = all) may scan on a Codex account instead.
   # If the dim whose turn it is isn't fallback-listed, walk the rest of the ring —
@@ -179,15 +171,6 @@ elif [ -f "$STATE_DIR/claude-role-scanner.disabled" ] || ! pick_claude_account; 
       fbdim=$d; break
     done
   fi
-  # third rung candidate (used below when the Codex rung has no account at pace)
-  fb2=""
-  if $fb_on && [ -n "${SCANNER_FALLBACK2_MODEL:-}" ]; then
-    for d in $SCANNER_DIMENSION ${ring:-${SCANNER_ROTATION:-}}; do
-      case " ${SCANNER_FALLBACK2_DIMS:-*} " in (" * "|*" $d "*) ;; (*) continue ;; esac
-      { [ -n "${was_override:-}" ] && [ "$d" = "$SCANNER_DIMENSION" ]; } || scanner_eligible "$d" || continue
-      fb2=$d; break
-    done
-  fi
   if [ -n "$fbdim" ] && read -r fb_name fb_home < <(bash "$PKG_DIR/bin/pick-codex-account.sh" 2>/dev/null) && [ -n "${fb_home:-}" ]; then
     if [ "$fbdim" != "$SCANNER_DIMENSION" ]; then
       [ -n "${was_override:-}" ] && echo "$SCANNER_DIMENSION" >"$STATE_DIR/next-scanner"
@@ -200,20 +183,6 @@ elif [ -f "$STATE_DIR/claude-role-scanner.disabled" ] || ! pick_claude_account; 
     RUN_CMD="$SCANNER_FALLBACK_CMD"
     run_via="codex $SCANNER_RUN_MODEL/$SCANNER_RUN_EFFORT"
     log "scanner fallback: running $SCANNER_DIMENSION on Codex account '$fb_name' ($SCANNER_RUN_MODEL/$SCANNER_RUN_EFFORT)"
-  elif [ -n "$fb2" ]; then
-    # Third rung: every subscription engine is resting at its pace line, but a
-    # pace-exempt model (grok, billed by balance) still has headroom. Yield per
-    # run is lower than Opus, so SCANNER_FALLBACK2_DIMS keeps the judgment-heavy
-    # dims (security, conversation-quality) waiting for their pinned model.
-    if [ "$fb2" != "$SCANNER_DIMENSION" ]; then
-      [ -n "${was_override:-}" ] && echo "$SCANNER_DIMENSION" >"$STATE_DIR/next-scanner"
-      export SCANNER_DIMENSION=$fb2
-      resolve_prompt_file "$fb2"
-    fi
-    export SCANNER_RUN_MODEL="$SCANNER_FALLBACK2_MODEL"
-    export SCANNER_RUN_EFFORT="${SCANNER_FALLBACK2_EFFORT:-$SCANNER_RUN_EFFORT}"
-    run_via="$SCANNER_RUN_MODEL/$SCANNER_RUN_EFFORT"
-    log "scanner fallback 2: every subscription at pace — running $SCANNER_DIMENSION on $run_via"
   else
     # a deferred run must not eat a "Run next" click — restore the override
     [ -n "${was_override:-}" ] && echo "$SCANNER_DIMENSION" >"$STATE_DIR/next-scanner"
@@ -238,7 +207,7 @@ if [ -n "$pf" ] && [ -f "$pf" ]; then
     envsubst <"$pf"; } >"$STATE_DIR/prompts/${SCANNER_DIMENSION:-scan}.sent.md" 2>/dev/null || true
 fi
 rc=0; timeout -k 60 "${SCANNER_MAX_SECS:-5400}" bash -c "$RUN_CMD" || rc=$?
-# An instant failure is the engine, not the scan: an exhausted balance (Grok 402),
+# An instant failure is the engine, not the scan: an exhausted quota,
 # a revoked login, a broken CLI. Re-run the same dimension on the fallback engine
 # instead of losing the hour — forty silent dead hours once drained the queue to 0
 # while every lane sat idle. If that fails too, say so (NOTIFY_CMD, once per 6h).
@@ -264,7 +233,7 @@ if [ "$rc" -ne 0 ] && [ $(( $(date +%s) - scan_start )) -lt "${SCANNER_CRASH_SEC
     exit 1
   fi
 fi
-# A scan that never exits (grok once waited 33h on an MCP child after its last
+# A scan that never exits (one once waited 33h on an MCP child after its last
 # turn) holds the refill lock and silently kills the whole hourly chain —
 # janitor, pr-doctor, merge-janitor, scanner. The cap above ends it; say so.
 if [ "$rc" -eq 124 ]; then

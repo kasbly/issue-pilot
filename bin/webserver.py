@@ -379,10 +379,6 @@ class Handler(SimpleHTTPRequestHandler):
                     conf_set(key, value, quote=True)
                 elif key == "SCANNER_FALLBACK_EFFORT" and value in EFFORTS:
                     conf_set(key, value, quote=True)
-                elif key == "SCANNER_FALLBACK2_MODEL" and MODEL_RE.match(value):
-                    conf_set(key, value, quote=True)
-                elif key == "SCANNER_FALLBACK2_EFFORT" and value in EFFORTS:
-                    conf_set(key, value, quote=True)
                 elif key == "QUALITY_MODEL" and MODEL_RE.match(value):
                     conf_set(key, value, quote=True)
                 elif key == "QUALITY_EFFORT" and value in EFFORTS:
