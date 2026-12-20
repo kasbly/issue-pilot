@@ -278,4 +278,5 @@ SITE
 )
 echo "ok   private quality runner, preflight recovery and catch-up"
 
+. tests/quality-case.sh
 echo "all checks passed"

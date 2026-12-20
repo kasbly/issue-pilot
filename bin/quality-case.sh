@@ -55,14 +55,19 @@ for file in "${files[@]}"; do
       (all(.[0].gradingResult.componentResults[]; ((.reason // "")|test("Custom function threw error|Assertion aggregation error|Scoring function error";"i")|not))) and
       (.[0].response.output|fromjson|(.runs|length)>0 and .summary.errors==[])
       then (.[0].success|tostring) else error("incomplete scenario") end' "$result" 2>/dev/null)
-  jq --arg name "$name" --argjson ok "$ok" '.[$name]=$ok' "$run/summary.json" >"$run/next"
+  jq -c --arg name "$name" --argjson ok "$ok" '.[$name]=$ok' "$run/summary.json" >"$run/next"
   mv "$run/next" "$run/summary.json"
 done
+# Exactly one complete JSON object per invocation, including a failing suite.
+summary=$(jq -ce 'select(type=="object" and length>0 and all(.[];type=="boolean"))' "$run/summary.json")
 # A private trial calls the same helper without --queue. Only a completed
 # scheduled check publishes its immutable identity to the local outbox.
 if [ "${4:-}" = --queue ]; then
+  if [ -n "${QUALITY_RECEIPT:-}" ]; then
+    basename "$(dirname "$QUALITY_RECEIPT")" >"$run/batch"
+  fi
   jq -n --arg workspace "$slug" --arg tenantId "$tenant" --arg runAt "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" \
     '{workspace:$workspace,tenantId:$tenantId,runAt:$runAt}' >"$run/target.tmp"
   mv "$run/target.tmp" "$run/review-target.json"
 fi
-cat "$run/summary.json"
+printf '%s\n' "$summary"

@@ -148,6 +148,17 @@ while :; do
   fi
   verified=$(queue finish --batch "$batch" "${proof[@]}" <"$QUALITY_RECEIPT") || retry_slot invalid-receipt
   snapshot="$verified"
+  # A worker can lose stdout after the completed checks have been published.
+  # Reconcile only explicitly requested tests against this sealed receipt.
+  if [ -n "$workspace_slug" ] && [ -s "$PKG_DIR/quality-workspaces-v1/quality-coverage.mjs" ] &&
+    jq -e 'any(.results[]; .recover==true)' "$QUALITY_RECEIPT" >/dev/null; then
+    if node --no-warnings "$PKG_DIR/quality-workspaces-v1/quality-coverage.mjs" --db "$QUALITY_DB" --day "$today" \
+        --receipt "$QUALITY_RECEIPT" --apply >/dev/null; then
+      snapshot=$(queue status) || retry_slot ledger
+    else
+      log "quality: could not verify coverage, keeping checks open"
+    fi
+  fi
   jq 'del(.items)' <<<"$snapshot" >"$dir/verified.json"
   if jq -e .finished >/dev/null <<<"$snapshot"; then
     summarize finished
