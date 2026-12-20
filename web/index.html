@@ -408,8 +408,8 @@ function scannerPane() {
           x.last_focus ? "focus " + esc(x.last_focus) : null,
           x.interval ? "every ≥" + esc(x.interval) : null,
         ].filter(Boolean).join(" · ")}</div></div>
-      ${chip(x.model, "model",  { k:"scanModel",  name:x.name })}
-      ${chip(x.effort, "effort", { k:"scanEffort", name:x.name })}
+      ${chip(x.model, "model",  { k:"scanModel",  name:x.name, engine:(S.refill||{}).scanner_engine })}
+      ${chip(x.effort, "effort", { k:"scanEffort", name:x.name, engine:(S.refill||{}).scanner_engine || famEngine(x.model) })}
       ${modelFam(x.model || "") === "Claude" && (S.claude_accounts || []).length > 1 ? chip(x.account || "auto", "account", { k:"scanAccount", name:x.name }) : ""}
       <button class="ghost" data-act="viewPrompt" data-name="${escA(x.name)}" title="view prompt" aria-label="View ${escA(x.name)} prompt"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 1.5h5.5L13 5v9.5H4z"/><path d="M9.5 1.5V5H13"/><path d="M6 8h4M6 10.5h4"/></svg></button>
       <button class="btn small" data-act="runNext" data-name="${escA(x.name)}">Run next</button>
