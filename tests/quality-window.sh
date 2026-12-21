@@ -66,15 +66,20 @@ for STALL in no yes; do
   rm -f "$tmp/running-test" "$tmp/running-sample"
   OFFSET=-1; run_tick
   test ! -s "$tmp/started"
-  OFFSET=3600
+  OFFSET=6601; run_tick
+  test ! -s "$tmp/started"
+  test ! -s "$tmp/durations"
+  OFFSET=6600
   if run_tick; then test "$STALL" = no; else test "$STALL" = yes; fi
   test "$(wc -l < "$tmp/started")" -eq 2
-  test "$(grep -c '^3560s$' "$tmp/durations")" -eq 2
-  test "$(grep -c '^3510s$' "$tmp/durations")" -eq 2
+  test "$(grep -c '^560s$' "$tmp/durations")" -eq 2
+  test "$(grep -c '^510s$' "$tmp/durations")" -eq 2
   test ! -e "$q/active"
   grep -q ' waiting$' "$q/workspaces/sample/last"
-  OFFSET=7200; run_tick
+  OFFSET=6601; run_tick
+  test "$(wc -l < "$tmp/started")" -eq 2
   test -s "$q/window-$today.json"
+  OFFSET=7200; run_tick
   jq -e '.workspaces.sample.confirmed==0' "$q/window-$today.json" >/dev/null
   if [ "$STALL" = no ]; then
     jq -e '.workspaces.test.confirmed==1' "$q/window-$today.json" >/dev/null

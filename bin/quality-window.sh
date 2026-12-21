@@ -3,6 +3,9 @@
 today=$(quality_date +%F)
 window_start=$(quality_date -d "$today ${QUALITY_HOUR:-3}:00" +%s)
 window_end=$((window_start+7200))
+# Reserve the final ten minutes for running work, receipts and alerts.
+# A batch may start with exactly ten minutes left, never with less.
+last_start=$((window_end-600))
 now=$(date +%s)
 [ "$now" -ge "$window_start" ] || exit 0
 marker="$QDIR/window-$today.started"
@@ -14,7 +17,7 @@ fi
 slots=$(roster) || { log "quality: invalid roster"; exit 1; }
 [ -s "$drain_dir/QUALITY_WINDOW.md" ] || exit 1
 window_eligible() {
-  [ "$(date +%s)" -lt "$((window_end-300))" ] || return 1
+  [ "$(date +%s)" -le "$last_start" ] || return 1
   local current
   current=$(roster) || return 1
   grep -Fxq -- "$window_target $workspace_id" <<<"$current"
@@ -37,7 +40,7 @@ launch_slot() {
   if [ "$2" != - ]; then dir="$QDIR/workspaces/$label"; fi
   if [ ! -s "$dir/open-slot" ] && [ "$(cat "$dir/day" 2>/dev/null || true)" = "$today" ]; then return 0; fi
   left=$((window_end-$(date +%s)))
-  [ "$left" -gt 300 ] || return 0
+  [ "$left" -ge 600 ] || return 0
   timeout --kill-after=10s "$((left-40))s" bash "$PKG_DIR/bin/quality.sh" --window-worker "$label" </dev/null
 }
 other_slots() {
@@ -49,7 +52,7 @@ other_slots() {
   return "$rc"
 }
 
-if [ "$now" -lt "$((window_end-300))" ]; then
+if [ "$now" -le "$last_start" ]; then
   printf '%s\n' "$window_end" > "$marker"
   touch "$QDIR/active"
   trap 'rm -f "$QDIR/active"' EXIT
@@ -62,7 +65,7 @@ fi
 [ -s "$marker" ] || exit 0
 morning_brief
 # The last timer tick may be late. Never start another repair while finalizing.
-if [ "$(date +%s)" -ge "$((window_end-300))" ]; then
+if [ "$(date +%s)" -gt "$last_start" ]; then
   primary=$(cat "$drain_dir/inbox.path")
   [[ "$primary" =~ ^/[a-zA-Z0-9_./-]+[.]sqlite$ ]] || exit 1
   counts='{}'

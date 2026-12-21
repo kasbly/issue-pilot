@@ -29,7 +29,9 @@ If there are no changes and no decision cards, no PR is necessary.
 The exact queue function for this job is
 night() { node "$QUALITY_QUEUE" "$@" --day "$QUALITY_DAY" --db "$QUALITY_DB"; }
 Use night status, then follow the inventory and processing protocol in the document.
-Perform one useful batch of real work. If an item is blocked, record a technical
+Combine eligible pages in one batch using the site's paging instructions when
+available. Reuse setup and evidence, and leave time to seal a complete receipt.
+If an item is blocked, record a technical
 retry and continue other items. Only take eligible items from night status.
 When signals are available group similar items, validate each independently,
 and reproduce each distinct failure once. Similarity cannot close an item.

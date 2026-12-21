@@ -36,6 +36,7 @@ summarize() {
     "تحتاج قرار المالك " + ((.totals.owner//0)|tostring),
     "عناصر مفتوحة " + (.pending|tostring) + " منها إعادة محاولة " + (.retries|tostring),
     "جاهزة " + ((.ready//.pending)|tostring) + " ضمن " + ((.groups//0)|tostring) + " مجموعات محتملة، معلّقة " + ((.waiting//0)|tostring),
+    (if (.repeated//0)>0 then "تجنّبنا إعادة فحص دليل سبق تقييمه اليوم في " + (.repeated|tostring) + " حالة مفتوحة" else empty end),
     "أسباب التعثّر · نقص الأدلة " + ((.blockers.evidence//0)|tostring) + " · اختبار " + ((.blockers.test//0)|tostring)
       + " · اعتماد خارجي " + ((.blockers.dependency//0)|tostring) + " · نشر " + ((.blockers.publish//0)|tostring) + " · بنية تحتية " + ((.blockers.infra//0)|tostring),
     (if (.sync and .inventoried) then "اكتمل جرد المصادر" else "الجرد غير مكتمل" end),
@@ -126,8 +127,14 @@ while :; do
   log "quality $slot_name batch $batch starting"
   success=true
   if [ -n "${window_end:-}" ]; then
-    seconds_left=$((window_end-$(date +%s)-90))
-    [ "$seconds_left" -gt 0 ] || exit 0
+    # Setup (including template expansion and roster checks) can cross the
+    # cutoff. Check the clock again immediately before paying for a worker.
+    launch_time=$(date +%s)
+    if [ "$launch_time" -gt "$last_start" ]; then
+      summarize cutoff
+      exit 0
+    fi
+    seconds_left=$((window_end-launch_time-90))
     timeout --kill-after=10s "${seconds_left}s" bash -c "$QUALITY_CMD" 9>&- >/dev/null 2>&1 || success=false
   else
     timeout --kill-after=90s 4h bash -c "$QUALITY_CMD" 9>&- >/dev/null 2>&1 || success=false
