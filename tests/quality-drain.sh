@@ -99,6 +99,13 @@ cp bin/quality-workspaces.sh "$tmp/runner/bin"
 echo 'QUALITY_TZ=Asia/Riyadh' >> "$tmp/issue-pilot.conf"
 echo workspace > "$pilot/WORKSPACE_QUALITY.md"
 echo workspace > "$pilot/quality-workspace.mjs"
+screen="$tmp/runner/quality-screen-v1"
+mkdir "$screen"
+for file in QUALITY_PIPELINE_PROMPT.md WORKSPACE_QUALITY.md; do
+  echo '<!-- issue-pilot: quality-screen-v1 -->' > "$screen/$file"
+done
+for module in inbox ledger redaction jev draft-review workspace local-sql; do echo fixture > "$screen/quality-$module.mjs"; done
+echo '[]' > "$screen/quality-workspaces.json"
 echo 'Trial $QUALITY_WORKSPACE $QUALITY_TENANT_ID $QUALITY_WORKSPACE_TOOLS' > "$pilot/site.md"
 cat > "$pilot/quality-workspaces.json" <<'JSON'
 [{"slug":"main","id":"root","mode":"pack"},
@@ -119,6 +126,9 @@ grep -q ' finished$' "$q/workspaces/sample/last"
 grep -q '^## sample$' "$q/morning-$today.md"
 if grep -Eq 'expired|future' "$q/morning-$today.md"; then exit 1; fi
 grep -q 'Trial sample sampleid' "$tmp/state/prompts/quality-sample.sent.md"
+grep -Fq "Trial sample sampleid $screen" "$tmp/state/prompts/quality-sample.sent.md"
+grep -Fq "Use only the pinned inbox in $screen" "$tmp/state/prompts/quality.sent.md"
+rm -r "$screen"
 if grep -q 'Use the private copy' "$tmp/state/prompts/quality-sample.sent.md"; then exit 1; fi
 test -s "$tmp/sample.sqlite"
 run_tick

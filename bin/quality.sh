@@ -224,6 +224,20 @@ if [ "$drain" = true ] && [ "$mode" = pass ]; then
   export QUALITY_DB
   [ -s "$QUALITY_QUEUE" ] && [ -s "$PKG_DIR/bin/quality-drain.sh" ] || preflight_failed drain-tools
 fi
+# A site can pin a private classifier independently of the synthetic grader.
+# Keep both lanes on that bundle until their product docs declare compatibility.
+screen_dir="$PKG_DIR/quality-screen-v1"
+if [ "$private" = true ] && [ -d "$screen_dir" ]; then
+  screen_doc=QUALITY_PIPELINE_PROMPT.md
+  if [ -n "$workspace_slug" ]; then screen_doc=WORKSPACE_QUALITY.md; fi
+  if ! git -C "$REPO_DIR" show "origin/$BASE_BRANCH:packages/ai/promptfoo/$screen_doc" 2>/dev/null | grep -Fx '<!-- issue-pilot: quality-screen-v1 -->' >/dev/null; then
+    for file in "$screen_doc" quality-{inbox,ledger,redaction,jev,draft-review,workspace,local-sql}.mjs quality-workspaces.json; do
+      [ -s "$screen_dir/$file" ] || preflight_failed screening-bundle
+    done
+    grep -Fxq '<!-- issue-pilot: quality-screen-v1 -->' "$screen_dir/$screen_doc" || preflight_failed screening-document
+    export QUALITY_PIPELINE_DOC="$screen_dir/$screen_doc" QUALITY_WORKSPACE_TOOLS="$screen_dir"
+  fi
+fi
 QUALITY_PROMPT=$(envsubst <"$template") || preflight_failed template
 [ -n "$QUALITY_PROMPT" ] || preflight_failed template
 base_prompt="$QUALITY_PROMPT"
@@ -258,7 +272,10 @@ fi
 if [ "$private" = true ]; then
   [[ "$QUALITY_PROMPT" == *"$QUALITY_DECISION_RULE"* && "$QUALITY_PROMPT" == *"$QUALITY_BACKLOG_RULE"* ]] || preflight_failed policy
   if grep -Eiq 'jev|findings[.]md' <<<"$QUALITY_PROMPT"; then preflight_failed legacy; fi
-  QUALITY_PROMPT+=$'\n\n''Private review. Only structured, non-identifying evidence may enter this session, reports or cards. Never retrieve or transmit private text. Classify only via the private inbox screen command. Only that command may send masked fields to Jev through OpenRouter. Never use a fallback, dump a request or expose credentials.'
+  QUALITY_PROMPT+=$'\n\n''Private review. Only structured, non-identifying evidence may enter this session, reports or cards. Never retrieve or transmit private text. Only private inbox screen and screen-replies may send masked fields to Jev through OpenRouter. Reserve Astra for synthetic evaluations. Never use a fallback, dump a request or expose credentials.'
+  if [ "${QUALITY_WORKSPACE_TOOLS:-}" = "$screen_dir" ]; then
+    QUALITY_PROMPT+=$'\n'"Use only the pinned inbox in $screen_dir. Never use the checkout classifier."
+  fi
 fi
 if [ "$drain" = true ] && [ "$mode" = pass ]; then
   # Render anew per batch so report paths and the worker protocol cannot be stale.
