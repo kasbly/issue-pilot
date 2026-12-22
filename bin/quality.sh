@@ -234,6 +234,11 @@ if [ -d "$PKG_DIR/quality-screen-v2" ]; then
   screen_version=quality-screen-v2
   screen_modules+=(second second-controls quantities astra-session probe reviews review-gate trial change)
 fi
+if [ -d "$PKG_DIR/quality-screen-v3" ]; then
+  screen_dir="$PKG_DIR/quality-screen-v3"
+  screen_version=quality-screen-v3
+  screen_modules=(inbox ledger redaction jev draft-review workspace local-sql second second-controls quantities astra-session probe reviews review-gate trial change reproduce)
+fi
 if [ "$private" = true ] && [ -d "$screen_dir" ]; then
   screen_doc=QUALITY_PIPELINE_PROMPT.md
   if [ -n "$workspace_slug" ]; then screen_doc=WORKSPACE_QUALITY.md; fi
@@ -283,8 +288,11 @@ if [ "$private" = true ]; then
   [[ "$QUALITY_PROMPT" == *"$QUALITY_DECISION_RULE"* && "$QUALITY_PROMPT" == *"$QUALITY_BACKLOG_RULE"* ]] || preflight_failed policy
   if grep -Eiq 'jev|findings[.]md' <<<"$QUALITY_PROMPT"; then preflight_failed legacy; fi
   QUALITY_PROMPT+=$'\n\n''Private review. Only structured, non-identifying evidence may enter this session, reports or cards. Never retrieve or transmit private text. Only private inbox screen and screen-replies may send masked fields to Jev through OpenRouter. Reserve Astra for synthetic evaluations. Never use a fallback, dump a request or expose credentials.'
-  if [ "$screen_version" = quality-screen-v2 ] && [ "$mode" = pass ]; then
+  if [ "$screen_version" != quality-screen-v1 ] && [ "$mode" = pass ]; then
     QUALITY_PROMPT+=$'\n'"Run inbox screen through screened=0 before reporting completion. This includes second review. Count both stages once. Unresolved cases stay open. Synthetic controls never prove a historical fix."
+  fi
+  if [ "$screen_version" = quality-screen-v3 ] && [ "$mode" = pass ]; then
+    QUALITY_PROMPT+=$'\n'"Complete reproduction planning on every daily snapshot. For each triage.reproduce group, run a targeted synthetic scenario three times, verify recurring failures before recording a real cause, then fix and verify the same scenario three times with fresh evidence. A synthetic pass alone cannot dismiss a draft. Retain inconclusive cases and report counts separately."
   fi
   if [ "${QUALITY_WORKSPACE_TOOLS:-}" = "$screen_dir" ]; then
     QUALITY_PROMPT+=$'\n'"Use only the pinned inbox in $screen_dir. Never use the checkout classifier."
