@@ -239,6 +239,11 @@ if [ -d "$PKG_DIR/quality-screen-v3" ]; then
   screen_version=quality-screen-v3
   screen_modules=(inbox ledger redaction jev draft-review workspace local-sql second second-controls quantities astra-session probe reviews review-gate trial change reproduce)
 fi
+if [ -d "$PKG_DIR/quality-screen-v4" ]; then
+  screen_dir="$PKG_DIR/quality-screen-v4"
+  screen_version=quality-screen-v4
+  screen_modules=(inbox ledger redaction jev draft-review workspace local-sql second second-controls quantities astra-session probe reviews review-gate trial change reproduce sample)
+fi
 if [ "$private" = true ] && [ -d "$screen_dir" ]; then
   screen_doc=QUALITY_PIPELINE_PROMPT.md
   if [ -n "$workspace_slug" ]; then screen_doc=WORKSPACE_QUALITY.md; fi
@@ -293,6 +298,12 @@ if [ "$private" = true ]; then
   fi
   if [ "$screen_version" = quality-screen-v3 ] && [ "$mode" = pass ]; then
     QUALITY_PROMPT+=$'\n'"Complete reproduction planning on every daily snapshot. For each triage.reproduce group, run a targeted synthetic scenario three times, verify recurring failures before recording a real cause, then fix and verify the same scenario three times with fresh evidence. A synthetic pass alone cannot dismiss a draft. Retain inconclusive cases and report counts separately."
+  fi
+  if [ "$screen_version" = quality-screen-v4 ] && [ "$mode" = pass ]; then
+    export QUALITY_SAMPLE_CHECK="$screen_dir/quality-sample.mjs" QUALITY_SAMPLE_RUN="$PKG_DIR/bin/quality-sample.sh"
+    [ -s "$QUALITY_SAMPLE_CHECK" ] && [ -x "$QUALITY_SAMPLE_RUN" ] || preflight_failed sampler
+    if [ -n "${window_end:-}" ]; then export QUALITY_SAMPLE_END=$((window_end-300)); fi
+    QUALITY_PROMPT+=$'\n'"Complete reproduction planning. For each triage.reproduce group use the sample runner with a blind negative control. Start with three trials and automatically extend mixed results by two. Keep any isolated failure or missing evidence open. Never select only passing runs. Require three fresh passes after repair."
   fi
   if [ "${QUALITY_WORKSPACE_TOOLS:-}" = "$screen_dir" ]; then
     QUALITY_PROMPT+=$'\n'"Use only the pinned inbox in $screen_dir. Never use the checkout classifier."

@@ -2,7 +2,7 @@
 # deployed interface against the real product CLI, with synthetic references.
 bundle="$tmp/runner/quality-drain-v1"
 mkdir -p "$bundle"
-cp bin/quality-{drain,brief,window}.sh "$tmp/runner/bin"
+cp bin/quality-{drain,brief,window,sample}.sh "$tmp/runner/bin"
 cp "$QUALITY_TEST_QUEUE" "$bundle/quality-night.mjs"
 echo "$tmp/test.sqlite" > "$bundle/inbox.path"
 echo '<!-- issue-pilot: quality-drain-v1 -->' > "$bundle/QUALITY_PIPELINE_PROMPT.md"
@@ -99,12 +99,12 @@ cp bin/quality-workspaces.sh "$tmp/runner/bin"
 echo 'QUALITY_TZ=Asia/Riyadh' >> "$tmp/issue-pilot.conf"
 echo workspace > "$pilot/WORKSPACE_QUALITY.md"
 echo workspace > "$pilot/quality-workspace.mjs"
-screen="$tmp/runner/quality-screen-v3"
+screen="$tmp/runner/quality-screen-v4"
 mkdir "$screen"
 for file in QUALITY_PIPELINE_PROMPT.md WORKSPACE_QUALITY.md; do
-  echo '<!-- issue-pilot: quality-screen-v3 -->' > "$screen/$file"
+  echo '<!-- issue-pilot: quality-screen-v4 -->' > "$screen/$file"
 done
-for module in inbox ledger redaction jev draft-review workspace local-sql second second-controls quantities astra-session probe reviews review-gate trial change reproduce; do echo fixture > "$screen/quality-$module.mjs"; done
+for module in inbox ledger redaction jev draft-review workspace local-sql second second-controls quantities astra-session probe reviews review-gate trial change reproduce sample; do echo fixture > "$screen/quality-$module.mjs"; done
 echo '[]' > "$screen/quality-workspaces.json"
 echo 'Trial $QUALITY_WORKSPACE $QUALITY_TENANT_ID $QUALITY_WORKSPACE_TOOLS' > "$pilot/site.md"
 cat > "$pilot/quality-workspaces.json" <<'JSON'
@@ -132,6 +132,28 @@ grep -Fq 'This includes second review' "$tmp/state/prompts/quality.sent.md"
 grep -Fq 'This includes second review' "$tmp/state/prompts/quality-sample.sent.md"
 grep -Fq 'Complete reproduction planning' "$tmp/state/prompts/quality.sent.md"
 grep -Fq 'Complete reproduction planning' "$tmp/state/prompts/quality-sample.sent.md"
+grep -Fq 'blind negative control' "$tmp/state/prompts/quality-sample.sent.md"
+(
+  cd "$tmp"
+  export QUALITY_SAMPLE_CHECK="$tmp/check.mjs" QUALITY_DAY=day QUALITY_DB=fixture QUALITY_ASTRA_REVISION=rev
+  cat > check.mjs <<'JS'
+import fs from 'node:fs';
+const { astra }=JSON.parse(fs.readFileSync(0));
+const more=astra.length===3 && process.env.MIXED;
+console.log(JSON.stringify({action:more?'extend':'intermittent',additional:more?2:0}));
+JS
+  cat > trial <<'CMD'
+echo trial >> attempts
+printf '%064x\n' "$(wc -l <attempts)"
+CMD
+  sample() { bash runner/bin/quality-sample.sh fixture bash trial; }
+  sample | jq -e '.astra|length==3' >/dev/null
+  MIXED=1 sample | jq -e '.action=="intermittent" and (.astra|length)==5' >/dev/null
+  if QUALITY_SAMPLE_END=1 sample >/dev/null 2>&1; then exit 1; fi
+  test "$(wc -l <attempts)" -eq 8
+  if bash runner/bin/quality-sample.sh fixture printf '%064x\n' 1 >/dev/null 2>&1; then exit 1; fi
+)
+echo 'ok   bounded follow-up, duplicate proofs and checkpoint'
 rm -r "$screen"
 if grep -q 'Use the private copy' "$tmp/state/prompts/quality-sample.sent.md"; then exit 1; fi
 test -s "$tmp/sample.sqlite"
