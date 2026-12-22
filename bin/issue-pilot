@@ -25,6 +25,9 @@ Usage: issue-pilot <command> [args]
   announce      post the release note for commits shipped since the last one (--dry-run previews)
   campaign      set "<goal>" | pause | resume | done | status | tick
   quality       run the daily quality pass if due (--now forces one; after-release)
+  marketing-quality
+                run the nightly marketing design check if due (--now forces one;
+                --trial reads and reports, publishes nothing)
   dispatch      run the dispatcher loop in the foreground (systemd runs this)
   version       print the package version
 
@@ -61,7 +64,8 @@ Next steps:
   3. sudo cp $dir/systemd/* /etc/systemd/system/ && sudo systemctl daemon-reload
   4. sudo systemctl enable --now issue-pilot-refill.timer issue-pilot-pace.timer \\
        issue-pilot-dispatch.service issue-pilot-status.timer issue-pilot-web.service
-  5. optional loops, once configured: issue-pilot-promote.timer issue-pilot-campaign.timer issue-pilot-quality.timer
+  5. optional loops, once configured: issue-pilot-promote.timer issue-pilot-campaign.timer issue-pilot-quality.timer \\
+       issue-pilot-marketing-quality.timer
 EOF
     ;;
   doctor)
@@ -74,7 +78,7 @@ EOF
     [ "${BASH_VERSINFO[0]}" -ge 4 ] && echo "ok      bash ${BASH_VERSION%%(*}" || echo "note    bash 3.x — dispatch needs bash 4+ (fine on Linux)"
     exit $ok
     ;;
-  refill|pace|status|dispatch|promote|announce|campaign|quality)
+  refill|pace|status|dispatch|promote|announce|campaign|quality|marketing-quality)
     exec bash "$PKG_DIR/bin/$cmd.sh" "$@"
     ;;
   version)

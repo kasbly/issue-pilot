@@ -256,6 +256,35 @@ QUALITY_CMD='codex exec -m "$QUALITY_MODEL" -c model_reasoning_effort="$QUALITY_
 # the deploy itself — promotion ends at the merge.
 #QUALITY_AFTER_RELEASE_CMD=''
 
+# --- Marketing quality (nightly marketing design check, optional) ---
+# After the reply quality pass, one session follows the repo's own marketing pipeline
+# document: what merchants did with the designs, checked and published to the product's
+# Quality page. Own script, timer (issue-pilot-marketing-quality.timer) and state
+# (state/quality-marketing/). Hours are in QUALITY_TZ. See examples/marketing-quality.md.
+# First run: `issue-pilot marketing-quality --trial` (publishes nothing).
+QUALITY_MARKETING_ENABLED=false
+#QUALITY_MARKETING_WORKSPACE="my-shop"   # the workspace slug; one per install
+#QUALITY_MARKETING_PIPELINE_DOC="docs/marketing-quality-pipeline.md"
+# READ: collect, check, publish, report; no code change, no PR. PR: also fix, in one PR from
+# marketing-quality/<date>. Keep READ until a person has reviewed a week of checks.
+#QUALITY_MARKETING_PASS_MODE=READ
+#QUALITY_MARKETING_HOUR=5                # earliest start; it also waits for the reply pass
+#QUALITY_MARKETING_NIGHT_END=7           # from here: stop waiting for the reply pass, READ only
+#QUALITY_MARKETING_MAX_HOURS=4           # also cut 10 minutes before the next QUALITY_HOUR
+# These fall back to QUALITY_CMD / _MODEL / _EFFORT / _USES_CLAUDE / _ASSIGNEE:
+#QUALITY_MARKETING_CMD='claude -p "$QUALITY_PROMPT" --model "$QUALITY_MODEL" --dangerously-skip-permissions'
+#QUALITY_MARKETING_MODEL="opus"
+#QUALITY_MARKETING_EFFORT="high"
+#QUALITY_MARKETING_USES_CLAUDE=true
+#QUALITY_MARKETING_ASSIGNEE="github-login"
+#QUALITY_MARKETING_PROMPT_FILE="examples/marketing-quality.md"
+#QUALITY_MARKETING_PROMPT_EXTRA="marketing-site.md"  # appended as is; never put a key in it
+# Keys this session needs, by name. They are exported to it only, and not in a trial:
+#QUALITY_MARKETING_EXPORT="KASBLY_REVIEW_API_URL KASBLY_REVIEW_API_KEY TYPESAFE_API_KEY"
+#KASBLY_REVIEW_API_URL="https://api.example.com/api"   # where the checks are published
+#KASBLY_REVIEW_API_KEY="<the workspace's own API key>" # unset: the checks are left for review
+#TYPESAFE_API_KEY="<optional>"                         # second-opinion picture check; unset: skipped
+
 # --- Promote (release loop: BASE_BRANCH → STAGING_BRANCH → PROD_BRANCH) ---
 # When enough commits have piled up on BASE_BRANCH, one strong agent session
 # promotes them to production through PRs, FIXING CI along the way (expect CI to

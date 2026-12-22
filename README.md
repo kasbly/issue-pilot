@@ -46,6 +46,7 @@ and every agent-specific behavior is a shell command in one config file.
 | **promote** | `issue-pilot-promote.timer` (hourly) | Counts commits waiting on `BASE_BRANCH`; past `PROMOTE_AFTER_COMMITS`, releases them to production in verified rounds. |
 | **campaign** | `issue-pilot-campaign.timer` (every 2 h) | If a campaign is active and its issues are nearly drained, runs a gap analysis against the goal and files what is missing. |
 | **quality** | `issue-pilot-quality.timer` (hourly check, runs once a day) | Runs the repo's own AI-reply quality pipeline and opens one PR for a person to review. |
+| **marketing-quality** | `issue-pilot-marketing-quality.timer` (hourly check, runs once a night) | After the reply pass, checks the marketing designs merchants left or changed and publishes the checks. |
 | **status** | `issue-pilot-status.timer` (5 min) + `issue-pilot-web.service` | Refreshes `web/status.json` and serves the panel with its write API. |
 
 ## Install
@@ -78,7 +79,8 @@ Cloned somewhere other than `/opt/issue-pilot`? Update the paths in the unit fil
 (`issue-pilot init` does this templating for you). Needs: `bash`, `gh` (authenticated),
 `jq`, `curl`, `awk`, `flock`, `envsubst`, `python3` (panel + cost ledger). Run
 `./test.sh` to verify the pacer math. Add `issue-pilot-promote.timer` and
-`issue-pilot-campaign.timer` and `issue-pilot-quality.timer` when you turn those loops on.
+`issue-pilot-campaign.timer`, `issue-pilot-quality.timer` and
+`issue-pilot-marketing-quality.timer` when you turn those loops on.
 
 ## Commands
 
@@ -91,6 +93,7 @@ Cloned somewhere other than `/opt/issue-pilot`? Update the paths in the unit fil
 | `issue-pilot announce [--dry-run]` | post (or preview) the release note for commits shipped since the last one |
 | `issue-pilot campaign set "<goal>" \| pause \| resume \| done \| status \| tick` | drive the goal loop |
 | `issue-pilot quality [--now \| after-release]` | run today's quality pass if due; `--now` runs one regardless; `after-release` runs `QUALITY_AFTER_RELEASE_CMD` |
+| `issue-pilot marketing-quality [--now \| --trial]` | run tonight's marketing design check if due; `--now` runs one regardless; `--trial` reads and reports but publishes nothing |
 | `issue-pilot dispatch` | the dispatcher loop in the foreground (what systemd runs) |
 | `issue-pilot version` | package version |
 
@@ -356,6 +359,31 @@ After agent launch the day stays claimed even on failure. Reconcile any partial
 publication before a manual retry. Missing reports, failed commands or a line
 containing just `BLOCKED` stop the automatic reading rounds. A retry never reuses
 an earlier report as proof of success.
+
+## Marketing quality — the nightly design check (optional)
+
+`bin/marketing-quality.sh` runs one session a night
+([examples/marketing-quality.md](examples/marketing-quality.md)) that follows the repo's
+marketing pipeline document (`QUALITY_MARKETING_PIPELINE_DOC`) for one workspace: collect
+what merchants did with the designs, check the ones they left or changed, publish the
+checks, write a report. It has its own script, timer and state (`state/quality-marketing/`:
+`day`, `last`, `session.log`, reports), and leaves the reply pass's scripts alone.
+
+- **After the reply pass.** It starts from `QUALITY_MARKETING_HOUR` (5) once the reply pass
+  is over: the repair window has written its summary or, without the window, today's pass
+  has run. It holds the reply pass's lock while it works and stops at least 10 minutes
+  before the next `QUALITY_HOUR`.
+- **Modes.** `QUALITY_MARKETING_PASS_MODE=READ` (default) changes no code. `PR` also fixes,
+  in one PR from `marketing-quality/<date>` for a person to merge. From
+  `QUALITY_MARKETING_NIGHT_END` (7) a timer-started pass no longer waits for the reply pass
+  and is `READ` either way.
+- **Keys.** The names in `QUALITY_MARKETING_EXPORT` are exported to this session only and
+  are never written into the saved prompt. Without the publish key the checks stay in a file
+  beside the report for review.
+- **Decisions** go into the checks and the report. It files no GitHub issues.
+
+Start with `issue-pilot marketing-quality --trial`: a full pass without the keys that
+publishes nothing and does not count as tonight's run. The panel does not show this pass yet.
 
 ## The panel — mission desk
 
