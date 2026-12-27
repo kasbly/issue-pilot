@@ -8,7 +8,7 @@ cd "$ISSUE_PILOT_HOME"
 
 # weekly release note: one summary per week instead of one per release; runs ahead of
 # the promotion lock so a long promotion cannot hold it back (announce.sh has its own)
-if [ "${ANNOUNCE_ENABLED:-false}" = "true" ] && [ "${ANNOUNCE_SCHEDULE:-release}" = "weekly" ] && announce_due; then
+if ! paused && [ "${ANNOUNCE_ENABLED:-false}" = "true" ] && [ "${ANNOUNCE_SCHEDULE:-release}" = "weekly" ] && announce_due; then
   ann_date '+%G-W%V' >"$STATE_DIR/announce-week"   # a failed note retries via announce-pending
   log "announce: weekly note"
   bash "$PKG_DIR/bin/announce.sh" || log "weekly announce failed (details: state/announce.log) — retried hourly"
@@ -19,7 +19,7 @@ flock -n 9 || { log "promotion already running — skipping"; exit 0; }
 
 force=0; [ "${1:-}" = "--now" ] && force=1
 # an announcement deferred for lack of an account (or a failed post) is retried here
-if [ "${ANNOUNCE_ENABLED:-false}" = "true" ] && [ -f "$STATE_DIR/announce-pending" ]; then
+if ! paused && [ "${ANNOUNCE_ENABLED:-false}" = "true" ] && [ -f "$STATE_DIR/announce-pending" ]; then
   bash "$PKG_DIR/bin/announce.sh" || true
 fi
 if [ "$force" -eq 0 ]; then
@@ -104,10 +104,10 @@ for round in $(seq 1 "$rounds"); do
   log "promotion round $round/$rounds"
   # The pace gate follows the SELECTED MODEL when PROMOTE_MODEL is set: a Claude
   # model re-arms it (bill a paced account, defer when none is behind its line),
-  # grok-*/gpt-* models skip it (their own quota). PROMOTE_USES_CLAUDE is the
+  # gpt-* models skip it (their own quota). PROMOTE_USES_CLAUDE is the
   # fallback for commands that don't use the model variable.
   uses_claude="${PROMOTE_USES_CLAUDE:-true}"
-  case "${PROMOTE_MODEL:-}" in grok-*|gpt-*) uses_claude=false ;; ?*) uses_claude=true ;; esac
+  case "${PROMOTE_MODEL:-}" in gpt-*) uses_claude=false ;; ?*) uses_claude=true ;; esac
   if [ "$uses_claude" = "true" ] && ! pick_claude_account; then
     log "round $round deferred — waiting for an account to fall behind its line"
     sleep "${PROMOTE_ROUND_WAIT:-600}"

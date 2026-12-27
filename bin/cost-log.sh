@@ -3,7 +3,6 @@
 # state/costs.jsonl. The engines' own session stores are the source of truth:
 #   claude  $CLAUDE_CONFIG_DIR/projects/**.jsonl   per-message usage records
 #   codex   $CODEX_HOME/sessions/**/*.jsonl        cumulative total_token_usage
-#   grok    ~/.grok/logs/unified.jsonl             per-request inference_done lines
 # Usage: cost-log.sh <kind> <detail> <start_epoch> <cmd-or-engine> [model_hint]
 # The engine (and its home dir, when the command string embeds one) is sniffed from
 # the 4th arg. Attribution is by time window per engine store: rows are per-run
@@ -16,20 +15,25 @@ kind="${1:?}" detail="${2:-}" start="${3:?}" cmd="${4:-}" model="${5:-}"
 end=$(date +%s)
 [ "$start" -gt 0 ] 2>/dev/null && [ "$end" -ge "$start" ] || exit 0
 
-engine="" home=""
-case "$cmd" in
-  *grok*)  engine=grok;  home="$HOME/.grok" ;;
-  *codex*) engine=codex; home="${CODEX_HOME:-$HOME/.codex}"
-           h=$(grep -o "CODEX_HOME=[^ ]*" <<<"$cmd" | head -1 | cut -d= -f2 || true); [ -n "$h" ] && home="$h" || true ;;
-  *claude*) engine=claude; home="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-           h=$(grep -o "CLAUDE_CONFIG_DIR=[^ ]*" <<<"$cmd" | head -1 | cut -d= -f2 || true); [ -n "$h" ] && home="$h" || true ;;
-  *) exit 0 ;;
+# The model name decides first: a command that switches on the model (QUALITY_CMD names
+# codex and claude) would otherwise always sniff as whichever engine it names first.
+case "$model" in
+  gpt-*|o[0-9]*) engine=codex ;;
+  claude-*|sonnet*|opus*|haiku*|fable*) engine=claude ;;
+  *) case "$cmd" in *codex*) engine=codex ;; *claude*) engine=claude ;; *) exit 0 ;; esac ;;
+esac
+case "$engine" in
+  codex) home="${CODEX_HOME:-$HOME/.codex}"
+         h=$(grep -o "CODEX_HOME=[^ ]*" <<<"$cmd" | head -1 | cut -d= -f2 || true); [ -n "$h" ] && home="$h" || true ;;
+  claude) home="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+         h=$(grep -o "CLAUDE_CONFIG_DIR=[^ ]*" <<<"$cmd" | head -1 | cut -d= -f2 || true); [ -n "$h" ] && home="$h" || true ;;
 esac
 
-python3 - "$engine" "$home" "$start" "$end" "$kind" "$detail" "$model" "$STATE_DIR/costs.jsonl" <<'PY' || true
-import calendar, glob, json, os, sys, time
+python3 - "$engine" "$home" "$start" "$end" "$kind" "$detail" "$model" "$STATE_DIR/costs.jsonl" "${6:-}" <<'PY' || true
+import glob, json, os, sys, time
 eng, home, start, end, kind, detail, model, out = sys.argv[1:9]
 start, end = int(start), int(end)
+batch = sys.argv[9]
 i = cached = o = 0
 def newer(paths):
     return [p for p in paths if start <= os.path.getmtime(p) + 1]
@@ -49,11 +53,15 @@ try:
     elif eng == "codex":
         for p in newer(glob.glob(home + "/sessions/*/*/*/*.jsonl")):
             last = None
+            matched = not batch
             for line in open(p, errors="ignore"):
+                # Simultaneous quality sessions share a home. Only attribute
+                # usage when this batch's unique marker occurs in the prompt.
+                if batch and ("Batch " + batch + ".") in line: matched = True
                 if '"total_token_usage"' not in line: continue
                 try: last = json.loads(line)
                 except ValueError: continue
-            if last:
+            if last and matched:
                 def dig(d):
                     if isinstance(d, dict):
                         if "total_token_usage" in d: return d["total_token_usage"]
@@ -64,19 +72,6 @@ try:
                 i += u.get("input_tokens", 0) - u.get("cached_input_tokens", 0) + u.get("cache_write_input_tokens", 0)
                 cached += u.get("cached_input_tokens", 0)
                 o += u.get("output_tokens", 0)
-    else:  # grok
-        for line in open(home + "/logs/unified.jsonl", errors="ignore"):
-            if '"shell.turn.inference_done"' not in line: continue
-            try: d = json.loads(line)
-            except ValueError: continue
-            ts = d.get("ts", "")
-            try: t = calendar.timegm(time.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S"))
-            except ValueError: continue
-            if not start <= t <= end + 60: continue
-            c = d.get("ctx") or {}
-            i += max(0, c.get("prompt_tokens", 0) - c.get("cached_prompt_tokens", 0))
-            cached += c.get("cached_prompt_tokens", 0)
-            o += c.get("completion_tokens", 0)
     tok = i + o
     if tok <= 0: sys.exit(0)
     row = {"ts": end, "secs": end - start, "kind": kind, "detail": detail,

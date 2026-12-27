@@ -166,8 +166,8 @@ done
 # 2.1.258 did not know claude-opus-5-5). Once per CLI_UPDATE_HOURS run each
 # CLI_UPDATE_<name> (an idempotent "install latest"), then record what
 # CLI_VERSION_<name> reports; a change is logged, notified, and shown on the panel.
-# ponytail: no idle gate — npm swaps the package dir and grok swaps a symlink, so
-# a CLI that is already running keeps its old inode until it exits.
+# ponytail: no idle gate — npm swaps the package dir, so a CLI
+# that is already running keeps its old inode until it exits.
 cli_ver() { bash -c "$1" 2>/dev/null | head -1 | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1 || true; }
 cli_stamp="$STATE_DIR/cli-updated"
 if [ -n "${CLIS:-}" ] && { [ ! -f "$cli_stamp" ] || [ $(( $(date +%s) - $(stat -c %Y "$cli_stamp") )) -ge $(( ${CLI_UPDATE_HOURS:-24} * 3600 )) ]; }; then
